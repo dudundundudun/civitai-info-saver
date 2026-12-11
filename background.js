@@ -768,6 +768,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
+    if (message.type === "CIS_WANGP_SYNC_ALL") {
+      const settings = await getSettings();
+      const records = await getAllRecords();
+      await ensureOffscreenDocument();
+      const res = await chrome.runtime.sendMessage({
+        target: "offscreen",
+        type: "CIS_OFFSCREEN_WANGP_SYNC",
+        payloads: records,
+        modelKeyOverride: settings.wangpModelKey || "auto",
+        selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? ""
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === "CIS_WANGP_SYNC_ONE") {
+      const settings = await getSettings();
+      await ensureOffscreenDocument();
+      const res = await chrome.runtime.sendMessage({
+        target: "offscreen",
+        type: "CIS_OFFSCREEN_WANGP_SYNC",
+        payloads: [message.payload],
+        modelKeyOverride: settings.wangpModelKey || "auto",
+        selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? ""
+      });
+      sendResponse(res);
+      return;
+    }
+
     if (message.type === "CIS_EXPORT_FILE") {
       const settings = await getSettings();
       const root = sanitizeSegment(settings.rootFolder || "civitred", 50);

@@ -124,6 +124,34 @@
     </section>
 
     <section class="card">
+      <div class="row-between">
+        <h2 id="sp-wangp-hdr" style="margin:0;">🎬 WanGP LoRA Organizer</h2>
+        <span id="sp-wangp-badge" class="badge">Checking...</span>
+      </div>
+      <div id="sp-wangp-path" class="muted" style="margin-top:6px;word-break:break-all;"></div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="sp-wangp-pick">📁 Choose WanGP Folder</button>
+        <button type="button" class="btn btn-success" id="sp-wangp-auth" style="display:none;">🔓 Grant Access</button>
+      </div>
+      <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;">
+          <input type="checkbox" id="sp-autoSyncWanGP" />
+          <span id="sp-wangp-autosync-label">Auto-sync on Save</span>
+        </label>
+        <div>
+          <label class="field-label" for="sp-wangp-group" id="sp-wangp-group-label">Category (Auto = smart)</label>
+          <select id="sp-wangp-group">
+            <option value="">Auto (smart)</option>
+          </select>
+        </div>
+        <div class="btn-row" style="margin-top:2px;">
+          <button type="button" class="btn btn-success" id="sp-wangp-sync-all">🚀 Sync All DB → WanGP</button>
+        </div>
+        <div id="sp-wangp-status" class="muted" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="card">
       <h2 id="sp-active-hdr">Current Tab Model</h2>
       <div id="sp-active-model" class="muted">Open a Civitai model page (/models/...)</div>
       <div id="sp-active-actions" class="btn-row" style="display:none;">

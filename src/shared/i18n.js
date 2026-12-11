@@ -84,7 +84,17 @@ export const MESSAGES = {
     filterVideoOnly: "With Videos",
     weightsOnDisk: "Weights on disk",
     infoOnly: "Info & media",
-    notesPlaceholder: "Add personal notes, prompt tips, compatible checkpoints..."
+    notesPlaceholder: "Add personal notes, prompt tips, compatible checkpoints...",
+    wangpTitle: "WanGP LoRA Organizer",
+    wangpNotSet: "Select your WanGP folder (E:\\Wan2GP-v1.5) to auto-fill descriptions, triggers & previews.",
+    wangpReady: "Connected: {path}",
+    wangpNeedsPerm: "Permission needed for {path} — click Grant Access",
+    wangpPickBtn: "📁 Choose WanGP Folder",
+    wangpAutoSync: "Auto-sync on Save",
+    wangpGroupLabel: "Category (Auto = smart)",
+    wangpSyncAllBtn: "🚀 Sync All DB → WanGP",
+    wangpSyncDone: "Synced {count} LoRA(s) to WanGP Organizer!",
+    wangpSyncNeedFolder: "Select and authorize the WanGP folder first."
   },
   ru: {
     extTitle: "Civitai Info Saver v2.0",
@@ -171,7 +181,17 @@ export const MESSAGES = {
     filterVideoOnly: "С видео",
     weightsOnDisk: "Веса на диске",
     infoOnly: "Только инфо и медиа",
-    notesPlaceholder: "Заметки, рабочие веса, совместимые чекпоинты..."
+    notesPlaceholder: "Заметки, рабочие веса, совместимые чекпоинты...",
+    wangpTitle: "WanGP LoRA Organizer",
+    wangpNotSet: "Выберите папку WanGP (E:\\Wan2GP-v1.5) для автозаполнения описаний, триггеров и превью.",
+    wangpReady: "Подключено: {path}",
+    wangpNeedsPerm: "Нужен доступ к {path} — нажмите «Выдать доступ»",
+    wangpPickBtn: "📁 Выбрать папку WanGP",
+    wangpAutoSync: "Авто-отправка при сохранении",
+    wangpGroupLabel: "Категория (Авто = умный подбор)",
+    wangpSyncAllBtn: "🚀 Синхр. всю базу → WanGP",
+    wangpSyncDone: "Отправлено в WanGP Organizer: {count} шт.!",
+    wangpSyncNeedFolder: "Сначала выберите и авторизуйте папку WanGP."
   }
 };
 

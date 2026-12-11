@@ -13,6 +13,10 @@ import {
   writeCisManifest,
   writeTextFileToDir
 } from "./src/storage/fsAccess.js";
+import {
+  getStoredWangpDirInfo,
+  syncPayloadsToWangp
+} from "./src/storage/wangpSync.js";
 
 const activeAbortControllers = new Map();
 
@@ -286,6 +290,20 @@ async function handleOffscreenSavePackage({ jobId, payload, settings, folderPart
 
     await writeCisManifest(targetDir, manifest);
 
+    // Optional automatic sync into WanGP LoRA Organizer (non-fatal if not configured)
+    let wangpSync = null;
+    if (settings.autoSyncWanGP && !indexFilterSet) {
+      try {
+        wangpSync = await syncPayloadsToWangp(payload, {
+          modelKeyOverride: settings.wangpModelKey || "auto",
+          selectedGroup: settings.wangpDefaultGroup || "",
+          archiveDir: targetDir
+        });
+      } catch (err) {
+        wangpSync = { ok: false, error: err?.message || String(err) };
+      }
+    }
+
     const inspected = await inspectExistingFolderFiles(settings.rootFolder, folderParts);
 
     return {
@@ -298,7 +316,8 @@ async function handleOffscreenSavePackage({ jobId, payload, settings, folderPart
         bytesDownloaded,
         errors,
         failedIndices,
-        hasWeightsOnDisk: Boolean(inspected.hasWeights)
+        hasWeightsOnDisk: Boolean(inspected.hasWeights),
+        wangpSync
       }
     };
   } finally {
@@ -335,6 +354,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "CIS_OFFSCREEN_SCAN_FOLDER") {
       const scanRes = await scanRootFolderForSync(message.rootFolder);
       sendResponse({ ok: true, ...scanRes });
+      return;
+    }
+
+    if (message.type === "CIS_OFFSCREEN_WANGP_STATUS") {
+      const dirInfo = await getStoredWangpDirInfo();
+      sendResponse({ ok: true, dirInfo });
+      return;
+    }
+
+    if (message.type === "CIS_OFFSCREEN_WANGP_SYNC") {
+      const syncRes = await syncPayloadsToWangp(message.payloads || [], {
+        modelKeyOverride: message.modelKeyOverride || "auto",
+        selectedGroup: message.selectedGroup || ""
+      });
+      sendResponse(syncRes);
       return;
     }
 

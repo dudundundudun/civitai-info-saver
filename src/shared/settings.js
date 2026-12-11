@@ -1,4 +1,4 @@
-export const SETTINGS_VERSION = 4;
+export const SETTINGS_VERSION = 5;
 
 export const VALID_SAVE_MODES = new Set(["direct_documents", "downloads_subfolder"]);
 export const VALID_FOLDER_PRESETS = new Set([
@@ -24,7 +24,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   saveMode: "direct_documents",
   folderPreset: "lora_title_only",
   rootFolder: "civitred",
-  language: "auto"
+  language: "auto",
+  autoSyncWanGP: true,
+  wangpDefaultGroup: "",
+  wangpModelKey: "auto"
 });
 
 const BOOLEAN_KEYS = [
@@ -37,7 +40,8 @@ const BOOLEAN_KEYS = [
   "includeVideos",
   "skipExistingMedia",
   "saveWebuiPreview",
-  "obsidianFrontmatter"
+  "obsidianFrontmatter",
+  "autoSyncWanGP"
 ];
 
 /**
@@ -65,6 +69,12 @@ export function migrateSettings(raw) {
   }
   if (typeof src.language === "string" && VALID_LANGUAGES.has(src.language)) {
     merged.language = src.language;
+  }
+  if (typeof src.wangpDefaultGroup === "string") {
+    merged.wangpDefaultGroup = src.wangpDefaultGroup.trim();
+  }
+  if (typeof src.wangpModelKey === "string" && src.wangpModelKey.trim()) {
+    merged.wangpModelKey = src.wangpModelKey.trim();
   }
 
   merged.settingsVersion = SETTINGS_VERSION;

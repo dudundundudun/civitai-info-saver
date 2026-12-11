@@ -4,6 +4,13 @@ import { buildLoraTag, escapeHtml } from "./src/shared/sanitize.js";
 import { getSettings, updateSettings } from "./src/shared/settings.js";
 import { getAllRecords } from "./src/storage/databaseRepo.js";
 import { authorizeStoredDir, getStoredDirInfo, pickRootDirectory } from "./src/storage/fsAccess.js";
+import {
+  authorizeStoredWangpDir,
+  getStoredWangpDirInfo,
+  listWangpGroups,
+  pickWangpDirectory,
+  syncPayloadsToWangp
+} from "./src/storage/wangpSync.js";
 
 let currentLang = "en";
 let currentSettings = null;
@@ -18,6 +25,57 @@ function showToast(msg) {
   el.classList.add("show");
   clearTimeout(window.__spToast);
   window.__spToast = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+async function refreshWangpCard() {
+  const info = await getStoredWangpDirInfo();
+  const badge = document.getElementById("sp-wangp-badge");
+  const pathEl = document.getElementById("sp-wangp-path");
+  const authBtn = document.getElementById("sp-wangp-auth");
+  const pickBtn = document.getElementById("sp-wangp-pick");
+  const hdrEl = document.getElementById("sp-wangp-hdr");
+  const autoLbl = document.getElementById("sp-wangp-autosync-label");
+  const grpLbl = document.getElementById("sp-wangp-group-label");
+  const syncAllBtn = document.getElementById("sp-wangp-sync-all");
+
+  if (hdrEl) hdrEl.textContent = `🎬 ${t(currentLang, "wangpTitle")}`;
+  if (pickBtn) pickBtn.textContent = t(currentLang, "wangpPickBtn");
+  if (autoLbl) autoLbl.textContent = t(currentLang, "wangpAutoSync");
+  if (grpLbl) grpLbl.textContent = t(currentLang, "wangpGroupLabel");
+  if (syncAllBtn) syncAllBtn.textContent = t(currentLang, "wangpSyncAllBtn");
+
+  if (!info.configured) {
+    badge.className = "badge badge-amber";
+    badge.textContent = "Not set";
+    pathEl.textContent = t(currentLang, "wangpNotSet");
+    authBtn.style.display = "none";
+  } else if (info.permission === "readwrite") {
+    badge.className = "badge badge-green";
+    badge.textContent = "Ready (RW)";
+    pathEl.textContent = t(currentLang, "wangpReady", { path: info.displayPath });
+    authBtn.style.display = "none";
+  } else {
+    badge.className = "badge badge-amber";
+    badge.textContent = "Needs Access";
+    pathEl.textContent = t(currentLang, "wangpNeedsPerm", { path: info.displayPath });
+    authBtn.style.display = "inline-flex";
+  }
+
+  const groupSel = document.getElementById("sp-wangp-group");
+  if (groupSel) {
+    const groups = await listWangpGroups(currentSettings.wangpModelKey === "auto" ? "minimax_h3" : currentSettings.wangpModelKey);
+    const savedVal = currentSettings.wangpDefaultGroup || "";
+    const autoLabel = currentLang === "ru" ? "Авто (умный подбор)" : "Auto (smart)";
+    groupSel.innerHTML =
+      `<option value="">${escapeHtml(autoLabel)}</option>` +
+      groups
+        .map((g) => {
+          const indent = g.level > 0 ? "└─ " : "";
+          return `<option value="${escapeHtml(g.name)}">${indent}${escapeHtml(g.name)}</option>`;
+        })
+        .join("");
+    groupSel.value = savedVal;
+  }
 }
 
 async function refreshFolderCard() {
@@ -103,6 +161,7 @@ function renderMiniDb() {
           <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
             <button type="button" class="chip-btn" data-copy="${escapeHtml(loraTag)}">${escapeHtml(loraTag)}</button>
             ${triggers ? `<button type="button" class="chip-btn" data-copy="${escapeHtml(triggers)}" style="color:#74c0fc;">Triggers</button>` : ""}
+            <button type="button" class="chip-btn" data-wangp-idx="${escapeHtml(r.key || `${r.modelId}_${r.versionId}`)}" style="color:#ffd43b;">→ WanGP</button>
           </div>
         </div>`;
     })
@@ -112,7 +171,8 @@ function renderMiniDb() {
 function syncSettingsControls() {
   const keys = [
     "saveHtml", "saveMd", "saveTxt", "saveJson", "saveCivitaiInfo",
-    "obsidianFrontmatter", "saveMedia", "includeVideos", "skipExistingMedia", "saveWebuiPreview"
+    "obsidianFrontmatter", "saveMedia", "includeVideos", "skipExistingMedia", "saveWebuiPreview",
+    "autoSyncWanGP"
   ];
   for (const k of keys) {
     const el = document.getElementById(`sp-${k}`);
@@ -196,7 +256,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   allRecords = await getAllRecords();
   document.getElementById("sp-db-badge").textContent = t(currentLang, "savedCount", { count: allRecords.length });
   syncSettingsControls();
-  await Promise.all([refreshFolderCard(), refreshActiveTabModel()]);
+  await Promise.all([refreshFolderCard(), refreshWangpCard(), refreshActiveTabModel()]);
   renderMiniDb();
 
   document.getElementById("sp-open-db").addEventListener("click", () => {
@@ -221,6 +281,49 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (ok) await chrome.runtime.sendMessage({ type: "CIS_NOTIFY_FS_UPDATED" });
     } catch (err) {
       showToast(err?.message || "Authorization failed");
+    }
+  });
+
+  document.getElementById("sp-wangp-pick").addEventListener("click", async () => {
+    try {
+      await pickWangpDirectory();
+      await refreshWangpCard();
+      showToast("WanGP connected!");
+    } catch (err) {
+      if (err?.name !== "AbortError") showToast(err?.message || "Folder pick failed");
+    }
+  });
+
+  document.getElementById("sp-wangp-auth").addEventListener("click", async () => {
+    try {
+      await authorizeStoredWangpDir();
+      await refreshWangpCard();
+      showToast("WanGP access granted!");
+    } catch (err) {
+      showToast(err?.message || "Authorization failed");
+    }
+  });
+
+  document.getElementById("sp-wangp-group").addEventListener("change", async (e) => {
+    currentSettings = await updateSettings({ wangpDefaultGroup: e.target.value || "" });
+  });
+
+  document.getElementById("sp-wangp-sync-all").addEventListener("click", async () => {
+    const statusEl = document.getElementById("sp-wangp-status");
+    statusEl.textContent = currentLang === "ru" ? "Синхронизация..." : "Syncing...";
+    try {
+      const res = await syncPayloadsToWangp(allRecords, {
+        modelKeyOverride: currentSettings.wangpModelKey || "auto",
+        selectedGroup: currentSettings.wangpDefaultGroup || ""
+      });
+      if (res?.ok) {
+        statusEl.textContent = t(currentLang, "wangpSyncDone", { count: res.updatedCount });
+        showToast(t(currentLang, "wangpSyncDone", { count: res.updatedCount }));
+      } else {
+        statusEl.textContent = t(currentLang, "wangpSyncNeedFolder");
+      }
+    } catch (err) {
+      statusEl.textContent = err?.message || String(err);
     }
   });
 
@@ -273,6 +376,23 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("sp-db-search").addEventListener("input", renderMiniDb);
   document.getElementById("sp-db-list").addEventListener("click", async (e) => {
+    const wpBtn = e.target.closest("button[data-wangp-idx]");
+    if (wpBtn) {
+      const recKey = wpBtn.getAttribute("data-wangp-idx");
+      const rec = allRecords.find((r) => (r.key || `${r.modelId}_${r.versionId}`) === recKey);
+      if (!rec) return;
+      try {
+        const res = await syncPayloadsToWangp([rec], {
+          modelKeyOverride: currentSettings.wangpModelKey || "auto",
+          selectedGroup: currentSettings.wangpDefaultGroup || ""
+        });
+        if (res?.ok) showToast(t(currentLang, "wangpSyncDone", { count: res.updatedCount }));
+        else showToast(t(currentLang, "wangpSyncNeedFolder"));
+      } catch (err) {
+        showToast(err?.message || "Sync failed");
+      }
+      return;
+    }
     const btn = e.target.closest("button[data-copy]");
     if (!btn) return;
     await navigator.clipboard.writeText(btn.getAttribute("data-copy") || "");
@@ -281,7 +401,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const keys = [
     "saveHtml", "saveMd", "saveTxt", "saveJson", "saveCivitaiInfo",
-    "obsidianFrontmatter", "saveMedia", "includeVideos", "skipExistingMedia", "saveWebuiPreview"
+    "obsidianFrontmatter", "saveMedia", "includeVideos", "skipExistingMedia", "saveWebuiPreview",
+    "autoSyncWanGP"
   ];
   for (const k of keys) {
     document.getElementById(`sp-${k}`)?.addEventListener("change", async (e) => {
@@ -315,7 +436,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       currentSettings = changes.cisSettings.newValue;
       currentLang = resolveLang(currentSettings.language);
       syncSettingsControls();
-      await refreshFolderCard();
+      await Promise.all([refreshFolderCard(), refreshWangpCard()]);
     }
     if (changes.cisDatabase?.newValue) {
       allRecords = await getAllRecords();
