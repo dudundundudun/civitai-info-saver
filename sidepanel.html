@@ -91,12 +91,34 @@
 </head>
 <body>
   <div id="pick-mode-view" class="card pick-only-wrap" style="display:none;">
-    <h1 id="pick-title" style="margin-bottom:8px;">Authorize Local Archive Folder</h1>
+    <h1 id="pick-title" style="margin-bottom:8px;">Authorize Local Folders</h1>
     <p class="muted" id="pick-desc" style="margin:0 0 12px;"></p>
-    <div id="pick-current-path" class="badge" style="margin-bottom:12px;"></div>
+
+    <div id="pick-archive-section" style="padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:10px;">
+      <div class="row-between" style="margin-bottom:6px;">
+        <strong id="pick-archive-lbl" style="font-size:12.5px;color:#fff;">Local Archive Folder</strong>
+        <span id="pick-archive-badge" class="badge"></span>
+      </div>
+      <div id="pick-current-path" class="muted" style="margin-bottom:8px;word-break:break-all;"></div>
+      <div class="btn-row" style="margin-top:0;">
+        <button type="button" class="btn btn-primary" id="pick-authorize-btn" style="display:none;">Grant Access</button>
+        <button type="button" class="btn btn-success" id="pick-select-btn">Select Folder</button>
+      </div>
+    </div>
+
+    <div id="pick-wangp-section" style="display:none;padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:10px;">
+      <div class="row-between" style="margin-bottom:6px;">
+        <strong id="pick-wangp-lbl" style="font-size:12.5px;color:#ffd43b;">🎬 WanGP Root Folder</strong>
+        <span id="pick-wangp-badge" class="badge"></span>
+      </div>
+      <div id="pick-wangp-path" class="muted" style="margin-bottom:8px;word-break:break-all;"></div>
+      <div class="btn-row" style="margin-top:0;">
+        <button type="button" class="btn btn-primary" id="pick-wangp-auth-btn" style="display:none;">Grant Access</button>
+        <button type="button" class="btn btn-success" id="pick-wangp-select-btn">Select WanGP Folder</button>
+      </div>
+    </div>
+
     <div class="btn-row">
-      <button type="button" class="btn btn-primary" id="pick-authorize-btn" style="display:none;">Grant Access</button>
-      <button type="button" class="btn btn-success" id="pick-select-btn">Select Folder</button>
       <button type="button" class="btn" id="pick-cancel-btn">Cancel</button>
     </div>
     <div id="pick-status" class="muted" style="margin-top:10px;" role="status" aria-live="polite"></div>

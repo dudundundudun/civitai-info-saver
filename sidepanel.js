@@ -188,47 +188,110 @@ function syncSettingsControls() {
   document.getElementById("sp-folderPreset").value = currentSettings.folderPreset;
 }
 
-async function initPickMode(params) {
+async function initUnifiedPickMode(params, mode) {
   document.getElementById("main-sp-view").style.display = "none";
   document.getElementById("pick-mode-view").style.display = "block";
 
-  document.getElementById("pick-title").textContent = t(currentLang, "pickTitle");
-  document.getElementById("pick-desc").textContent = t(currentLang, "pickDesc");
-  document.getElementById("pick-select-btn").textContent = t(currentLang, "pickBtn");
+  const scope = params.get("scope") || (mode === "pick_wangp" ? "wangp" : "unified");
+  const isWangpOnly = mode === "pick_wangp" || scope === "wangp";
+  const showArchive = !isWangpOnly && !currentSettings.quickWangpOnlyMode && currentSettings.saveMode === "direct_documents";
+  const showWangp = isWangpOnly || scope === "unified" || Boolean(currentSettings.autoSyncWanGP);
+
+  document.getElementById("pick-title").textContent = isWangpOnly
+    ? t(currentLang, "widgetWangpPickTitle")
+    : t(currentLang, "unifiedPickTitle");
+  document.getElementById("pick-desc").textContent = isWangpOnly
+    ? t(currentLang, "widgetWangpPickDesc")
+    : t(currentLang, "unifiedPickDesc");
+  document.getElementById("pick-archive-lbl").textContent = t(currentLang, "unifiedPickArchiveLabel");
+  document.getElementById("pick-wangp-lbl").textContent = `🎬 ${t(currentLang, "unifiedPickWangpLabel")}`;
+  document.getElementById("pick-select-btn").textContent = t(currentLang, "chooseFolder");
   document.getElementById("pick-authorize-btn").textContent = t(currentLang, "authorizeFolder");
+  document.getElementById("pick-wangp-select-btn").textContent = t(currentLang, "widgetWangpPickBtn");
+  document.getElementById("pick-wangp-auth-btn").textContent = t(currentLang, "authorizeFolder");
   document.getElementById("pick-cancel-btn").textContent = t(currentLang, "pickCancel");
 
-  const info = await getStoredDirInfo(currentSettings.rootFolder);
-  const pathBadge = document.getElementById("pick-current-path");
-  const authBtn = document.getElementById("pick-authorize-btn");
+  const archSec = document.getElementById("pick-archive-section");
+  const wpSec = document.getElementById("pick-wangp-section");
+  archSec.style.display = showArchive ? "block" : "none";
+  wpSec.style.display = showWangp ? "block" : "none";
+
   const statusEl = document.getElementById("pick-status");
-
-  if (info.configured) {
-    pathBadge.textContent = info.displayRootPath;
-    if (info.permission !== "readwrite") {
-      authBtn.style.display = "inline-flex";
-    }
-  } else {
-    pathBadge.textContent = currentSettings.rootFolder || "civitred";
-  }
-
   const targetTabId = params.get("tabId") ? Number(params.get("tabId")) : null;
   const autoResume = params.get("autoResume") === "1";
+  const resumeAction = params.get("resumeAction") || "";
 
-  const finishAuth = async () => {
-    statusEl.textContent = t(currentLang, "pickDone");
-    await chrome.runtime.sendMessage({
-      type: "CIS_NOTIFY_FS_UPDATED",
-      tabId: targetTabId,
-      autoResume
-    });
-    setTimeout(() => window.close(), 350);
+  let archiveReady = !showArchive;
+  let wangpReady = !showWangp;
+
+  const refreshState = async () => {
+    if (showArchive) {
+      const info = await getStoredDirInfo(currentSettings.rootFolder);
+      const badge = document.getElementById("pick-archive-badge");
+      const pathEl = document.getElementById("pick-current-path");
+      const authBtn = document.getElementById("pick-authorize-btn");
+      archiveReady = info.configured && info.permission === "readwrite";
+      pathEl.textContent = info.configured ? info.displayRootPath : (currentSettings.rootFolder || "civitred");
+      if (archiveReady) {
+        badge.className = "badge badge-green";
+        badge.textContent = `✓ ${t(currentLang, "unifiedPickReady")}`;
+        authBtn.style.display = "none";
+      } else {
+        badge.className = "badge badge-amber";
+        badge.textContent = info.configured ? "Needs Access" : "Not set";
+        authBtn.style.display = info.configured ? "inline-flex" : "none";
+      }
+    }
+
+    if (showWangp) {
+      const wp = await getStoredWangpDirInfo();
+      const badge = document.getElementById("pick-wangp-badge");
+      const pathEl = document.getElementById("pick-wangp-path");
+      const authBtn = document.getElementById("pick-wangp-auth-btn");
+      // If WanGP was never configured and we're in general archive pick mode, don't block auto-close
+      const wangpRequired = isWangpOnly || wp.configured;
+      wangpReady = !wangpRequired || (wp.configured && wp.permission === "readwrite");
+      pathEl.textContent = wp.configured ? (wp.displayPath || wp.pickedName) : "E:\\Wan2GP-v1.5";
+      if (wp.configured && wp.permission === "readwrite") {
+        badge.className = "badge badge-green";
+        badge.textContent = `✓ ${t(currentLang, "unifiedPickReady")}`;
+        authBtn.style.display = "none";
+      } else {
+        badge.className = "badge badge-amber";
+        badge.textContent = wp.configured ? "Needs Access" : "Not set";
+        authBtn.style.display = wp.configured ? "inline-flex" : "none";
+      }
+    }
   };
 
-  authBtn.addEventListener("click", async () => {
+  const checkAutoClose = async () => {
+    await refreshState();
+    if (archiveReady && wangpReady) {
+      statusEl.textContent = t(currentLang, "pickDone");
+      if (showArchive) {
+        await chrome.runtime.sendMessage({
+          type: "CIS_NOTIFY_FS_UPDATED",
+          tabId: targetTabId,
+          autoResume: autoResume && !resumeAction
+        });
+      }
+      if (showWangp) {
+        await chrome.runtime.sendMessage({
+          type: "CIS_NOTIFY_WANGP_UPDATED",
+          tabId: targetTabId,
+          resumeAction
+        });
+      }
+      setTimeout(() => window.close(), 280);
+    }
+  };
+
+  await refreshState();
+
+  document.getElementById("pick-authorize-btn").addEventListener("click", async () => {
     try {
       const ok = await authorizeStoredDir();
-      if (ok) await finishAuth();
+      if (ok) await checkAutoClose();
       else statusEl.textContent = "Permission was not granted.";
     } catch (err) {
       statusEl.textContent = err?.message || String(err);
@@ -238,70 +301,28 @@ async function initPickMode(params) {
   document.getElementById("pick-select-btn").addEventListener("click", async () => {
     try {
       await pickRootDirectory(currentSettings.rootFolder);
-      await finishAuth();
+      await checkAutoClose();
     } catch (err) {
-      if (err?.name === "AbortError") return;
-      statusEl.textContent = err?.message || String(err);
+      if (err?.name !== "AbortError") statusEl.textContent = err?.message || String(err);
     }
   });
 
-  document.getElementById("pick-cancel-btn").addEventListener("click", () => window.close());
-}
-
-async function initWangpPickMode(params) {
-  document.getElementById("main-sp-view").style.display = "none";
-  document.getElementById("pick-mode-view").style.display = "block";
-
-  document.getElementById("pick-title").textContent = t(currentLang, "widgetWangpPickTitle");
-  document.getElementById("pick-desc").textContent = t(currentLang, "widgetWangpPickDesc");
-  document.getElementById("pick-select-btn").textContent = t(currentLang, "widgetWangpPickBtn");
-  document.getElementById("pick-authorize-btn").textContent = t(currentLang, "authorizeFolder");
-  document.getElementById("pick-cancel-btn").textContent = t(currentLang, "pickCancel");
-
-  const info = await getStoredWangpDirInfo();
-  const pathBadge = document.getElementById("pick-current-path");
-  const authBtn = document.getElementById("pick-authorize-btn");
-  const statusEl = document.getElementById("pick-status");
-
-  if (info.configured) {
-    pathBadge.textContent = info.displayPath || info.pickedName;
-    if (info.permission !== "readwrite") {
-      authBtn.style.display = "inline-flex";
-    }
-  } else {
-    pathBadge.textContent = "WanGP (E:\\Wan2GP-v1.5)";
-  }
-
-  const targetTabId = params.get("tabId") ? Number(params.get("tabId")) : null;
-  const resumeAction = params.get("resumeAction") || "";
-
-  const finishAuth = async () => {
-    statusEl.textContent = t(currentLang, "pickDone");
-    await chrome.runtime.sendMessage({
-      type: "CIS_NOTIFY_WANGP_UPDATED",
-      tabId: targetTabId,
-      resumeAction
-    });
-    setTimeout(() => window.close(), 300);
-  };
-
-  authBtn.addEventListener("click", async () => {
+  document.getElementById("pick-wangp-auth-btn").addEventListener("click", async () => {
     try {
       const ok = await authorizeStoredWangpDir();
-      if (ok) await finishAuth();
+      if (ok) await checkAutoClose();
       else statusEl.textContent = "Permission was not granted.";
     } catch (err) {
       statusEl.textContent = err?.message || String(err);
     }
   });
 
-  document.getElementById("pick-select-btn").addEventListener("click", async () => {
+  document.getElementById("pick-wangp-select-btn").addEventListener("click", async () => {
     try {
       await pickWangpDirectory();
-      await finishAuth();
+      await checkAutoClose();
     } catch (err) {
-      if (err?.name === "AbortError") return;
-      statusEl.textContent = err?.message || String(err);
+      if (err?.name !== "AbortError") statusEl.textContent = err?.message || String(err);
     }
   });
 
@@ -313,12 +334,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   currentLang = resolveLang(currentSettings.language);
 
   const params = new URLSearchParams(location.search);
-  if (params.get("mode") === "pick") {
-    await initPickMode(params);
-    return;
-  }
-  if (params.get("mode") === "pick_wangp") {
-    await initWangpPickMode(params);
+  const mode = params.get("mode");
+  if (mode === "pick" || mode === "pick_wangp") {
+    await initUnifiedPickMode(params, mode);
     return;
   }
 

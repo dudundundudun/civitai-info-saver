@@ -1,4 +1,4 @@
-export const SETTINGS_VERSION = 6;
+export const SETTINGS_VERSION = 7;
 
 export const VALID_SAVE_MODES = new Set(["direct_documents", "downloads_subfolder"]);
 export const VALID_FOLDER_PRESETS = new Set([
@@ -27,6 +27,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   language: "auto",
   autoSyncWanGP: true,
   wangpOnlyExistingOnDisk: true,
+  autoSaveOnDownload: true,
+  autoMaintainWanGP: true,
+  quickWangpOnlyMode: false,
   wangpDefaultGroup: "",
   wangpModelKey: "auto"
 });
@@ -43,7 +46,10 @@ const BOOLEAN_KEYS = [
   "saveWebuiPreview",
   "obsidianFrontmatter",
   "autoSyncWanGP",
-  "wangpOnlyExistingOnDisk"
+  "wangpOnlyExistingOnDisk",
+  "autoSaveOnDownload",
+  "autoMaintainWanGP",
+  "quickWangpOnlyMode"
 ];
 
 /**

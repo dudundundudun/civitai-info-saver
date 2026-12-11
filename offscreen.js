@@ -15,6 +15,7 @@ import {
 } from "./src/storage/fsAccess.js";
 import {
   getStoredWangpDirInfo,
+  inspectWangpLoraStatus,
   listWangpGroups,
   pruneWangpOrphans,
   syncPayloadsToWangp
@@ -299,7 +300,8 @@ async function handleOffscreenSavePackage({ jobId, payload, settings, folderPart
         wangpSync = await syncPayloadsToWangp(payload, {
           modelKeyOverride: settings.wangpModelKey || "auto",
           selectedGroup: settings.wangpDefaultGroup || "",
-          archiveDir: targetDir
+          archiveDir: targetDir,
+          autoMaintain: settings.autoMaintainWanGP !== false
         });
       } catch (err) {
         wangpSync = { ok: false, error: err?.message || String(err) };
@@ -333,13 +335,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     if (message.type === "CIS_OFFSCREEN_CHECK_DIR") {
       const wangpModelKey = message.wangpModelKey && message.wangpModelKey !== "auto" ? message.wangpModelKey : "minimax_h3";
-      const [dirInfo, existing, wangpInfo, wangpGroups] = await Promise.all([
+      const [dirInfo, existing, wangpInfo, wangpGroups, wangpLoraStatus] = await Promise.all([
         getStoredDirInfo(message.rootFolder),
         message.folderParts ? inspectExistingFolderFiles(message.rootFolder, message.folderParts) : Promise.resolve(null),
         getStoredWangpDirInfo(),
-        listWangpGroups(wangpModelKey)
+        listWangpGroups(wangpModelKey),
+        message.query ? inspectWangpLoraStatus(message.query, message.wangpModelKey || "auto") : Promise.resolve(null)
       ]);
-      sendResponse({ ok: true, dirInfo, existing, wangpInfo, wangpGroups });
+      sendResponse({ ok: true, dirInfo, existing, wangpInfo, wangpGroups, wangpLoraStatus });
       return;
     }
 
@@ -364,11 +367,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.type === "CIS_OFFSCREEN_WANGP_STATUS") {
       const wangpModelKey = message.wangpModelKey && message.wangpModelKey !== "auto" ? message.wangpModelKey : "minimax_h3";
-      const [dirInfo, groups] = await Promise.all([
+      const [dirInfo, groups, loraStatus] = await Promise.all([
         getStoredWangpDirInfo(),
-        listWangpGroups(wangpModelKey)
+        listWangpGroups(wangpModelKey),
+        message.query ? inspectWangpLoraStatus(message.query, message.wangpModelKey || "auto") : Promise.resolve(null)
       ]);
-      sendResponse({ ok: true, dirInfo, groups });
+      sendResponse({ ok: true, dirInfo, groups, loraStatus });
       return;
     }
 
@@ -377,7 +381,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         modelKeyOverride: message.modelKeyOverride || "auto",
         selectedGroup: message.selectedGroup || "",
         onlyExistingOnDisk: Boolean(message.onlyExistingOnDisk),
-        categorizeDiskFiles: Boolean(message.categorizeDiskFiles)
+        categorizeDiskFiles: Boolean(message.categorizeDiskFiles),
+        autoMaintain: Boolean(message.autoMaintain)
       });
       sendResponse(syncRes);
       return;

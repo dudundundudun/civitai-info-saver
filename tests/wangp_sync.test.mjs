@@ -179,18 +179,27 @@ test("classifyWangpGroups classifies balls sucking and movement speed sliders di
   );
 });
 
-test("pruneOrganizerOrphansData removes only entries missing from disk", () => {
+test("pruneOrganizerOrphansData removes only entries missing from disk and protects in-progress downloads", () => {
   const org = {
     groups: [],
     loras: {
       "live.safetensors": { groups: ["Motion & Physics"] },
+      "downloading-now.safetensors": { groups: ["Positions", "Cowgirl"] },
+      "just-synced.safetensors": { groups: ["Oral & Cumshots"] },
       "LoRA.safetensors": { groups: ["Dance & Misc"] },
       "NSFW/deleted.safetensors": { groups: ["Anime & Styles"] }
     },
     lora_order: {},
     last_group: "All"
   };
-  const { data, removedKeys } = pruneOrganizerOrphansData(org, new Set(["live.safetensors"]));
+  const { data, removedKeys } = pruneOrganizerOrphansData(org, new Set(["live.safetensors"]), {
+    protectedKeys: new Set(["just-synced.safetensors"]),
+    protectedBasenames: new Set(["downloading-now.safetensors"])
+  });
   assert.deepEqual(removedKeys.sort(), ["LoRA.safetensors", "NSFW/deleted.safetensors"]);
-  assert.deepEqual(Object.keys(data.loras), ["live.safetensors"]);
+  assert.deepEqual(Object.keys(data.loras).sort(), [
+    "downloading-now.safetensors",
+    "just-synced.safetensors",
+    "live.safetensors"
+  ]);
 });

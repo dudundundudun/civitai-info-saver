@@ -30,8 +30,15 @@
   function formatWangpSuffix(wangpSync) {
     if (!wangpSync) return "";
     if (wangpSync.ok) {
+      const parts = [];
       const grps = wangpSync.syncedDetails?.[0]?.groups;
-      return grps?.length ? ` • ${msg("wangpStatusSynced")} [${grps.join(", ")}]` : ` • ${msg("wangpStatusSynced")}`;
+      parts.push(grps?.length ? `${msg("wangpStatusSynced")} [${grps.join(", ")}]` : msg("wangpStatusSynced"));
+      if (wangpSync.diskCategorized > 0) parts.push(`+${wangpSync.diskCategorized} disk`);
+      if (wangpSync.prunedEntries > 0) parts.push(`🧹 -${wangpSync.prunedEntries}`);
+      if (Array.isArray(wangpSync.duplicateDownloads) && wangpSync.duplicateDownloads.length > 0) {
+        parts.push(msg("wangpDupesWarn", { files: wangpSync.duplicateDownloads.slice(0, 2).join(", ") }));
+      }
+      return ` • ${parts.join(" · ")}`;
     }
     if (wangpSync.code === "WANGP_NOT_AUTHORIZED" && wangpSync.configured) {
       return ` • ${msg("wangpStatusNeedsPerm")}`;
@@ -65,6 +72,9 @@
   async function executeSave(onlyMediaIndices = null, customJobId = null) {
     if (!location.pathname.startsWith("/models/")) {
       return { ok: false, error: "Not on a Civitai model page" };
+    }
+    if (activeJobId) {
+      return { ok: false, error: "Save already in progress" };
     }
     if (!widgetApi) mountOrUpdateWidget();
 
@@ -231,17 +241,25 @@
         return;
       }
       const det = Array.isArray(res.syncedDetails) && res.syncedDetails[0];
+      const extras = [];
+      if (res.diskCategorized > 0) extras.push(`+${res.diskCategorized} disk`);
+      if (res.prunedEntries > 0) extras.push(`🧹 -${res.prunedEntries}`);
+      if (Array.isArray(res.duplicateDownloads) && res.duplicateDownloads.length > 0) {
+        extras.push(msg("wangpDupesWarn", { files: res.duplicateDownloads.slice(0, 2).join(", ") }));
+      }
+      const extraTail = extras.length > 0 ? ` • ${extras.join(" · ")}` : "";
       if (det) {
+        widgetApi.flashSuccessButton((det.groups || []).join(" → ") || "WanGP ✓");
         widgetApi.setStatus(
           `✅ ${msg("widgetWangpOneDone", {
             name: det.displayName,
             groups: (det.groups || []).join(", ") || "All"
-          })}`
+          })}${extraTail}`
         );
       } else {
-        widgetApi.setStatus(`✅ ${msg("wangpSyncDone", { count: res.updatedCount || 1 })}`);
+        widgetApi.setStatus(`✅ ${msg("wangpSyncDone", { count: res.updatedCount || 1 })}${extraTail}`);
       }
-      refreshExistingStatus();
+      setTimeout(() => refreshExistingStatus(), 1800);
     } catch (err) {
       widgetApi.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
     } finally {
@@ -338,7 +356,12 @@
           widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
         }
       },
-      onSaveClick: () => executeSave(null),
+      onSaveClick: (selectedGroup = "") => {
+        if (currentSettings?.quickWangpOnlyMode) {
+          return executeWangpSyncOne(selectedGroup || currentSettings?.wangpDefaultGroup || "");
+        }
+        return executeSave(null);
+      },
       onRetryFailedClick: (indices) => executeSave(indices),
       onCancelClick: async () => {
         if (activeJobId) {
@@ -374,8 +397,11 @@
       onWangpSyncOneClick: (group) => executeWangpSyncOne(group),
       onWangpSyncAllClick: (group) => executeWangpSyncAll(group),
       onWangpPruneClick: () => executeWangpPrune(),
-      onWangpPickClick: () => {
-        chrome.runtime.sendMessage({ type: "CIS_REQUEST_WANGP_PICK" }).catch((err) => {
+      onWangpPickClick: (scope = "unified") => {
+        const msgType = scope === "wangp" || currentSettings?.quickWangpOnlyMode
+          ? "CIS_REQUEST_WANGP_PICK"
+          : "CIS_REQUEST_FOLDER_PICK";
+        chrome.runtime.sendMessage({ type: msgType, autoResume: false }).catch((err) => {
           widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
         });
       }
@@ -515,6 +541,19 @@
       if (message.action === "sync_one") executeWangpSyncOne(grp);
       else if (message.action === "sync_all") executeWangpSyncAll(grp);
       else if (message.action === "prune") executeWangpPrune();
+      return false;
+    }
+
+    if (message.type === "CIS_AUTO_SAVE_ON_DOWNLOAD") {
+      if (!location.pathname.startsWith("/models/") || activeJobId) return false;
+      if (!widgetApi) mountOrUpdateWidget();
+      widgetApi?.setStatus(`⚡ ${msg("autoDownloadTriggered")}`);
+      const grp = currentSettings?.wangpDefaultGroup || "";
+      if (currentSettings?.quickWangpOnlyMode) {
+        executeWangpSyncOne(grp);
+      } else {
+        executeSave(null);
+      }
       return false;
     }
   });

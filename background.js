@@ -27,9 +27,12 @@ import {
 
 const PENDING_SESSION_KEY = "cisPendingDownloads";
 const ACTIVE_JOBS_SESSION_KEY = "cisActiveJobs";
+const CIVITAI_DOWNLOAD_API_RE = /^https:\/\/(?:www\.)?civitai\.(?:com|red|green)\/api\/download\/models\/(\d+)/i;
+const NON_MODEL_DL_EXT_RE = /\.(jpe?g|png|webp|gif|avif|mp4|webm|mov|html|md|txt|json|csv)$/i;
 
 const pendingById = new Map();
 const pendingByUrl = new Map();
+const recentAutoDlTriggers = new Map();
 let pendingHydrated = false;
 let offscreenCreatePromise = null;
 const cancelledDownloadJobs = new Set();
@@ -126,6 +129,62 @@ chrome.downloads.onChanged.addListener((delta) => {
       persistPendingToSession();
     }
   }
+});
+
+// Zero-click automation: auto-save & sync to WanGP whenever user clicks Civitai's own Download button
+chrome.downloads.onCreated.addListener((item) => {
+  if (!item || item.byExtensionId) return;
+  const dlUrl = String(item.url || item.finalUrl || "");
+  const refUrl = String(item.referrer || "");
+  const apiMatch = dlUrl.match(CIVITAI_DOWNLOAD_API_RE);
+  const isFromModelPage = isCivitaiModelUrl(refUrl) && !NON_MODEL_DL_EXT_RE.test(item.filename || dlUrl);
+  if (!apiMatch && !isFromModelPage) return;
+
+  const versionId = apiMatch ? apiMatch[1] : "";
+  (async () => {
+    const settings = await getSettings();
+    if (!settings.autoSaveOnDownload) return;
+
+    const civTabs = await chrome.tabs.query({
+      url: [
+        "https://civitai.com/models/*",
+        "https://*.civitai.com/models/*",
+        "https://civitai.red/models/*",
+        "https://*.civitai.red/models/*",
+        "https://civitai.green/models/*",
+        "https://*.civitai.green/models/*"
+      ]
+    });
+    if (!civTabs.length) return;
+
+    let targetTab = null;
+    if (refUrl) {
+      const refBase = refUrl.split("?")[0];
+      targetTab = civTabs.find((t) => t.url && t.url.startsWith(refBase));
+    }
+    if (!targetTab) {
+      targetTab = civTabs.find((t) => t.active) || civTabs[0];
+    }
+    if (!targetTab?.id) return;
+
+    const dedupeKey = `${targetTab.id}:${versionId || targetTab.url}`;
+    const now = Date.now();
+    const last = recentAutoDlTriggers.get(dedupeKey) || 0;
+    if (now - last < 15000) return;
+    recentAutoDlTriggers.set(dedupeKey, now);
+    if (recentAutoDlTriggers.size > 40) {
+      for (const [k, ts] of recentAutoDlTriggers.entries()) {
+        if (now - ts > 60000) recentAutoDlTriggers.delete(k);
+      }
+    }
+
+    chrome.tabs
+      .sendMessage(targetTab.id, {
+        type: "CIS_AUTO_SAVE_ON_DOWNLOAD",
+        versionId
+      })
+      .catch(() => {});
+  })().catch(() => {});
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -524,6 +583,7 @@ async function checkExistingModel(query, tabId) {
 
   let wangpInfo = { configured: false, permission: "none", displayPath: "" };
   let wangpGroups = null;
+  let wangpLoraStatus = null;
 
   if (settings.saveMode === "direct_documents") {
     try {
@@ -533,7 +593,8 @@ async function checkExistingModel(query, tabId) {
         type: "CIS_OFFSCREEN_CHECK_DIR",
         rootFolder: settings.rootFolder,
         folderParts,
-        wangpModelKey: settings.wangpModelKey || "auto"
+        wangpModelKey: settings.wangpModelKey || "auto",
+        query
       });
       if (offRes?.ok) {
         folderInfo = {
@@ -542,6 +603,7 @@ async function checkExistingModel(query, tabId) {
         };
         if (offRes.wangpInfo) wangpInfo = offRes.wangpInfo;
         if (Array.isArray(offRes.wangpGroups)) wangpGroups = offRes.wangpGroups;
+        if (offRes.wangpLoraStatus) wangpLoraStatus = offRes.wangpLoraStatus;
       }
     } catch (e) {
       folderInfo = { configured: false, permissionRequired: true, exists: false, totalFiles: 0, infoExts: [], mediaCount: 0 };
@@ -552,16 +614,20 @@ async function checkExistingModel(query, tabId) {
       const wpRes = await chrome.runtime.sendMessage({
         target: "offscreen",
         type: "CIS_OFFSCREEN_WANGP_STATUS",
-        wangpModelKey: settings.wangpModelKey || "auto"
+        wangpModelKey: settings.wangpModelKey || "auto",
+        query
       });
       if (wpRes?.ok) {
         if (wpRes.dirInfo) wangpInfo = wpRes.dirInfo;
         if (Array.isArray(wpRes.groups)) wangpGroups = wpRes.groups;
+        if (wpRes.loraStatus) wangpLoraStatus = wpRes.loraStatus;
       }
     } catch (e) {}
   }
 
-  const isSaved = Boolean(folderInfo.exists || exactMatch || downloadMatches.length > 0);
+  const isSaved = Boolean(
+    folderInfo.exists || exactMatch || downloadMatches.length > 0 || wangpLoraStatus?.onDisk || wangpLoraStatus?.inOrganizer
+  );
   if (tabId) {
     updateTabBadge(tabId, isSaved ? "saved" : otherVersionMatches.length > 0 ? "other_version" : "none");
   }
@@ -573,6 +639,7 @@ async function checkExistingModel(query, tabId) {
     folderInfo,
     wangpInfo,
     wangpGroups,
+    wangpLoraStatus,
     inDbExact: exactMatch || null,
     inDbOtherVersions: otherVersionMatches.map((m) => ({
       versionId: m.versionId,
@@ -584,15 +651,15 @@ async function checkExistingModel(query, tabId) {
   };
 }
 
-async function openFolderPickerWindow(tabId = null, autoResume = false) {
+async function openFolderPickerWindow(tabId = null, autoResume = false, scope = "unified") {
   const url = chrome.runtime.getURL(
-    `sidepanel.html?mode=pick${tabId ? `&tabId=${tabId}` : ""}${autoResume ? "&autoResume=1" : ""}`
+    `sidepanel.html?mode=pick&scope=${encodeURIComponent(scope)}${tabId ? `&tabId=${tabId}` : ""}${autoResume ? "&autoResume=1" : ""}`
   );
   await chrome.windows.create({
     url,
     type: "popup",
-    width: 460,
-    height: 360
+    width: 470,
+    height: 430
   });
 }
 
@@ -603,8 +670,8 @@ async function openWangpPickerWindow(tabId = null, resumeAction = "") {
   await chrome.windows.create({
     url,
     type: "popup",
-    width: 460,
-    height: 360
+    width: 470,
+    height: 380
   });
 }
 
@@ -649,7 +716,8 @@ async function runSaveJob({ jobId, payload, settingsOverride, originTabId, onlyM
             type: "CIS_OFFSCREEN_WANGP_SYNC",
             payloads: [payload],
             modelKeyOverride: settings.wangpModelKey || "auto",
-            selectedGroup: settings.wangpDefaultGroup || ""
+            selectedGroup: settings.wangpDefaultGroup || "",
+            autoMaintain: settings.autoMaintainWanGP !== false
           });
           outcome.result.wangpSync = wangpSync;
         } catch (err) {
@@ -850,7 +918,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         modelKeyOverride: settings.wangpModelKey || "auto",
         selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? "",
         onlyExistingOnDisk: settings.wangpOnlyExistingOnDisk !== false,
-        categorizeDiskFiles: true
+        categorizeDiskFiles: true,
+        autoMaintain: settings.autoMaintainWanGP !== false
       });
       if (!res?.ok && res?.code === "WANGP_NOT_AUTHORIZED" && sender?.tab?.id) {
         await openWangpPickerWindow(sender.tab.id, "sync_all");
@@ -869,12 +938,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         type: "CIS_OFFSCREEN_WANGP_SYNC",
         payloads: [message.payload],
         modelKeyOverride: settings.wangpModelKey || "auto",
-        selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? ""
+        selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? "",
+        autoMaintain: settings.autoMaintainWanGP !== false
       });
       if (!res?.ok && res?.code === "WANGP_NOT_AUTHORIZED" && sender?.tab?.id) {
         await openWangpPickerWindow(sender.tab.id, "sync_one");
         sendResponse({ ok: false, code: "WANGP_PICKER_OPENED" });
         return;
+      }
+      if (res?.ok && message.payload) {
+        try {
+          const det = res.syncedDetails?.[0];
+          await upsertRecord(
+            { ...message.payload, hasWeightsOnDisk: Boolean(det?.targetKey) },
+            `WanGP/${det?.modelKey || "minimax_h3"}`
+          );
+          if (sender?.tab?.id) updateTabBadge(sender.tab.id, "saved");
+        } catch {}
       }
       sendResponse(res);
       return;

@@ -4,6 +4,7 @@ const IDB_NAME = "CivitaiInfoSaverExtFS";
 const IDB_STORE = "handles";
 const WANGP_CONFIG_KEY = "wangpConfig";
 const LORA_EXT_RE = /\.(safetensors|sft|pt|pth|ckpt)$/i;
+const PARTIAL_LORA_RE = /^(.+\.(?:safetensors|sft|pt|pth|ckpt))\.(?:crdownload|part|tmp)$/i;
 
 export const WANGP_DEFAULT_CATEGORIES = [
   { name: "Base & Unlock", parent: null, level: 0 },
@@ -229,7 +230,11 @@ export function isDuplicateDownloadFilename(filename, existingBaseSet) {
   return existingBaseSet.has(canonical);
 }
 
-export function pruneOrganizerOrphansData(organizerData, diskRelSet) {
+export function pruneOrganizerOrphansData(
+  organizerData,
+  diskRelSet,
+  { protectedKeys = new Set(), protectedBasenames = new Set() } = {}
+) {
   const data = organizerData && typeof organizerData === "object"
     ? {
         groups: Array.isArray(organizerData.groups) ? [...organizerData.groups] : [],
@@ -241,7 +246,8 @@ export function pruneOrganizerOrphansData(organizerData, diskRelSet) {
 
   const removedKeys = [];
   for (const key of Object.keys(data.loras)) {
-    if (!diskRelSet.has(key)) {
+    const baseLower = String(key || "").split("/").pop().toLowerCase();
+    if (!diskRelSet.has(key) && !protectedKeys.has(key) && !protectedBasenames.has(baseLower)) {
       delete data.loras[key];
       removedKeys.push(key);
     }
@@ -524,19 +530,30 @@ export async function resolveWangpHandles({ create = false } = {}) {
 }
 
 async function scanModelLorasOnDisk(lorasRoot, modelKey) {
-  const empty = { available: false, allRelPaths: [], relSet: new Set(), byBaseLower: new Map(), duplicateDownloads: [] };
+  const empty = {
+    available: false,
+    allRelPaths: [],
+    relSet: new Set(),
+    byBaseLower: new Map(),
+    duplicateDownloads: [],
+    inProgressBasenames: new Set()
+  };
   if (!lorasRoot) return empty;
   const modelDir = await tryGetDir(lorasRoot, [modelKey], false);
   if (!modelDir) return empty;
 
   const allRelPaths = [];
   const byBaseLower = new Map();
+  const inProgressBasenames = new Set();
 
   async function walk(dirHandle, prefix = "", depth = 0) {
     if (depth > 3) return;
     for await (const entry of dirHandle.values()) {
       if (entry.kind === "file") {
-        if (LORA_EXT_RE.test(entry.name)) {
+        const partialMatch = entry.name.match(PARTIAL_LORA_RE);
+        if (partialMatch) {
+          inProgressBasenames.add(partialMatch[1].toLowerCase());
+        } else if (LORA_EXT_RE.test(entry.name)) {
           const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
           allRelPaths.push(rel);
           const low = entry.name.toLowerCase();
@@ -564,8 +581,98 @@ async function scanModelLorasOnDisk(lorasRoot, modelKey) {
     allRelPaths,
     relSet: new Set(allRelPaths),
     byBaseLower,
-    duplicateDownloads
+    duplicateDownloads,
+    inProgressBasenames
   };
+}
+
+/**
+ * Checks whether a given Civitai LoRA file is already present in WanGP's loras/<modelKey>/ directory
+ * and/or categorized inside WanGP LoRA Organizer JSON.
+ */
+export async function inspectWangpLoraStatus(query = {}, modelKeyOverride = "auto") {
+  const modelKey = inferWangpModelKey(query?.baseModel, modelKeyOverride);
+  const { dataDir, lorasRoot, permission, configured } = await resolveWangpHandles({ create: false });
+  if (!dataDir) {
+    return {
+      configured,
+      permission,
+      modelKey,
+      onDisk: false,
+      diskRel: "",
+      inOrganizer: false,
+      groups: [],
+      displayName: ""
+    };
+  }
+
+  const rawFile = String(query?.fileName || query?.rawStorageFileName || "").split(/[\\/]/).pop() || "";
+  const baseLower = rawFile.toLowerCase();
+
+  let diskRel = "";
+  if (rawFile && lorasRoot) {
+    const diskScan = await scanModelLorasOnDisk(lorasRoot, modelKey);
+    if (diskScan.available) {
+      diskRel = diskScan.byBaseLower.get(baseLower) || "";
+    }
+  }
+
+  let entry = null;
+  let matchedKey = diskRel;
+  try {
+    const fh = await dataDir.getFileHandle(`${modelKey}.json`, { create: false });
+    const parsed = JSON.parse(await (await fh.getFile()).text());
+    const loras = parsed?.loras || {};
+    if (diskRel && loras[diskRel]) {
+      entry = loras[diskRel];
+      matchedKey = diskRel;
+    } else if (baseLower) {
+      const k =
+        Object.keys(loras).find((x) => x.includes("/") && x.split("/").pop().toLowerCase() === baseLower) ||
+        Object.keys(loras).find((x) => x.toLowerCase() === baseLower);
+      if (k) {
+        entry = loras[k];
+        matchedKey = k;
+      }
+    }
+  } catch {}
+
+  return {
+    configured: true,
+    permission: "granted",
+    modelKey,
+    onDisk: Boolean(diskRel),
+    diskRel,
+    matchedKey,
+    inOrganizer: Boolean(entry),
+    groups: Array.isArray(entry?.groups) ? entry.groups : [],
+    displayName: entry?.display_name || ""
+  };
+}
+
+async function cleanUnusedPreviewImages(dataDir, modelKey, organizerData) {
+  let removedImages = 0;
+  const usedImages = new Set();
+  for (const entry of Object.values(organizerData?.loras || {})) {
+    for (const img of entry?.preview_images || []) {
+      if (img) usedImages.add(String(img).toLowerCase());
+    }
+  }
+  const imagesDir = await tryGetDir(dataDir, ["images", modelKey], false);
+  if (!imagesDir) return 0;
+  const toRemove = [];
+  for await (const entry of imagesDir.values()) {
+    if (entry.kind === "file" && !usedImages.has(entry.name.toLowerCase())) {
+      toRemove.push(entry.name);
+    }
+  }
+  for (const name of toRemove) {
+    try {
+      await imagesDir.removeEntry(name);
+      removedImages++;
+    } catch {}
+  }
+  return removedImages;
 }
 
 export async function listWangpGroups(modelKey = "minimax_h3") {
@@ -654,7 +761,8 @@ export async function syncPayloadsToWangp(
     selectedGroup = "",
     archiveDir = null,
     onlyExistingOnDisk = false,
-    categorizeDiskFiles = false
+    categorizeDiskFiles = false,
+    autoMaintain = false
   } = {}
 ) {
   const { dataDir, lorasRoot, permission, configured } = await resolveWangpHandles({ create: true });
@@ -677,7 +785,7 @@ export async function syncPayloadsToWangp(
   }
 
   // If categorizeDiskFiles is requested even when DB has no payloads for the default model, still scan it
-  if (categorizeDiskFiles && byModel.size === 0) {
+  if ((categorizeDiskFiles || autoMaintain) && byModel.size === 0) {
     const fallbackKey = modelKeyOverride && modelKeyOverride !== "auto" ? modelKeyOverride : "minimax_h3";
     byModel.set(fallbackKey, []);
   }
@@ -685,6 +793,8 @@ export async function syncPayloadsToWangp(
   let updatedCount = 0;
   let skippedNotOnDisk = 0;
   let diskCategorized = 0;
+  let prunedEntries = 0;
+  let prunedImages = 0;
   const updatedKeys = [];
   const syncedDetails = [];
   const duplicateDownloads = [];
@@ -702,6 +812,8 @@ export async function syncPayloadsToWangp(
       duplicateDownloads.push(...diskScan.duplicateDownloads);
     }
     const dupeSet = new Set(diskScan.duplicateDownloads);
+    const protectedKeys = new Set();
+    const protectedBasenames = new Set(diskScan.inProgressBasenames || []);
     let dirty = false;
 
     for (const payload of items) {
@@ -733,6 +845,8 @@ export async function syncPayloadsToWangp(
         previewFilename: previewName
       });
       currentData = merged.data;
+      protectedKeys.add(merged.targetKey);
+      if (baseLower) protectedBasenames.add(baseLower);
       dirty = true;
       updatedCount++;
       updatedKeys.push(`${modelKey}:${merged.targetKey}`);
@@ -744,8 +858,8 @@ export async function syncPayloadsToWangp(
       });
     }
 
-    // Optionally auto-categorize uncategorized disk LoRAs (e.g. HuggingFace / renamed files)
-    if (categorizeDiskFiles && diskScan.available) {
+    // Auto-categorize uncategorized disk LoRAs (e.g. HuggingFace / renamed files)
+    if ((categorizeDiskFiles || autoMaintain) && diskScan.available) {
       for (const rel of diskScan.allRelPaths) {
         if (dupeSet.has(rel)) continue;
         const existing = currentData?.loras?.[rel];
@@ -757,13 +871,25 @@ export async function syncPayloadsToWangp(
           { title: existing?.display_name || "", fileName: baseName },
           { resolvedRelPath: rel, selectedGroup: "" }
         );
-        // Keep display_name empty if user had it empty (so organizer shows filename cleanly unless set)
         if (!existing?.display_name) {
           merged.data.loras[merged.targetKey].display_name = stem.replace(/[_]+/g, " ").trim();
         }
         currentData = merged.data;
         dirty = true;
         diskCategorized++;
+      }
+    }
+
+    // Quietly prune entries deleted from disk while protecting just-synced & in-progress downloads
+    if (autoMaintain && diskScan.available) {
+      const pruned = pruneOrganizerOrphansData(currentData, diskScan.relSet, {
+        protectedKeys,
+        protectedBasenames
+      });
+      if (pruned.removedKeys.length > 0) {
+        currentData = pruned.data;
+        prunedEntries += pruned.removedKeys.length;
+        dirty = true;
       }
     }
 
@@ -778,6 +904,10 @@ export async function syncPayloadsToWangp(
         throw err;
       }
     }
+
+    if (autoMaintain && diskScan.available && prunedEntries > 0) {
+      prunedImages += await cleanUnusedPreviewImages(dataDir, modelKey, currentData);
+    }
   }
 
   return {
@@ -786,6 +916,8 @@ export async function syncPayloadsToWangp(
     skippedNotOnDisk,
     skippedInvalid,
     diskCategorized,
+    prunedEntries,
+    prunedImages,
     duplicateDownloads,
     updatedKeys,
     syncedDetails
@@ -819,7 +951,9 @@ export async function pruneWangpOrphans(modelKey = "minimax_h3") {
     return { ok: true, removedEntries: 0, removedImages: 0, duplicateDownloads: diskScan.duplicateDownloads };
   }
 
-  const { data: prunedData, removedKeys } = pruneOrganizerOrphansData(currentData, diskScan.relSet);
+  const { data: prunedData, removedKeys } = pruneOrganizerOrphansData(currentData, diskScan.relSet, {
+    protectedBasenames: diskScan.inProgressBasenames
+  });
 
   if (removedKeys.length > 0) {
     const outFh = await dataDir.getFileHandle(jsonName, { create: true });
@@ -833,29 +967,7 @@ export async function pruneWangpOrphans(modelKey = "minimax_h3") {
     }
   }
 
-  // Clean unreferenced preview images in data/images/<modelKey>/
-  let removedImages = 0;
-  const usedImages = new Set();
-  for (const entry of Object.values(prunedData.loras || {})) {
-    for (const img of entry?.preview_images || []) {
-      if (img) usedImages.add(String(img).toLowerCase());
-    }
-  }
-  const imagesDir = await tryGetDir(dataDir, ["images", modelKey], false);
-  if (imagesDir) {
-    const toRemove = [];
-    for await (const entry of imagesDir.values()) {
-      if (entry.kind === "file" && !usedImages.has(entry.name.toLowerCase())) {
-        toRemove.push(entry.name);
-      }
-    }
-    for (const name of toRemove) {
-      try {
-        await imagesDir.removeEntry(name);
-        removedImages++;
-      } catch {}
-    }
-  }
+  const removedImages = await cleanUnusedPreviewImages(dataDir, modelKey, prunedData);
 
   return {
     ok: true,
