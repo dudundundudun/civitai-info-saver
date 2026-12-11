@@ -195,6 +195,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       const r = res.result || {};
       const skipped = r.skippedMedia ? ` (+${r.skippedMedia} skipped)` : "";
+      const wp = r.wangpSync;
+      const wpNote = wp?.ok
+        ? ` • ${t(currentLang, "wangpStatusSynced")}`
+        : wp?.code === "WANGP_NOT_AUTHORIZED" && wp?.configured
+          ? ` • ${t(currentLang, "wangpStatusNeedsPerm")}`
+          : "";
       if (Array.isArray(r.errors) && r.errors.length > 0) {
         setStatus(
           `${t(currentLang, "savingPartial", {
@@ -202,18 +208,18 @@ document.addEventListener("DOMContentLoaded", async () => {
             files: r.filesSaved,
             media: r.mediaSaved,
             skipped
-          })} ${r.errors.slice(0, 2).join("; ")}`,
+          })} ${r.errors.slice(0, 2).join("; ")}${wpNote}`,
           true
         );
       } else {
         setStatus(
-          t(currentLang, "savingDone", {
+          `${t(currentLang, "savingDone", {
             files: r.filesSaved,
             media: r.mediaSaved,
             skipped,
             path: r.subfolder,
             total: r.totalInDb
-          })
+          })}${wpNote}`
         );
       }
       if (r.totalInDb !== undefined) {

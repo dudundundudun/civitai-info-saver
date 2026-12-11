@@ -9,6 +9,7 @@ import {
   getStoredWangpDirInfo,
   listWangpGroups,
   pickWangpDirectory,
+  pruneWangpOrphans,
   syncPayloadsToWangp
 } from "./src/storage/wangpSync.js";
 
@@ -35,14 +36,18 @@ async function refreshWangpCard() {
   const pickBtn = document.getElementById("sp-wangp-pick");
   const hdrEl = document.getElementById("sp-wangp-hdr");
   const autoLbl = document.getElementById("sp-wangp-autosync-label");
+  const onlyDiskLbl = document.getElementById("sp-wangp-onlydisk-label");
   const grpLbl = document.getElementById("sp-wangp-group-label");
   const syncAllBtn = document.getElementById("sp-wangp-sync-all");
+  const pruneBtn = document.getElementById("sp-wangp-prune");
 
   if (hdrEl) hdrEl.textContent = `🎬 ${t(currentLang, "wangpTitle")}`;
   if (pickBtn) pickBtn.textContent = t(currentLang, "wangpPickBtn");
   if (autoLbl) autoLbl.textContent = t(currentLang, "wangpAutoSync");
+  if (onlyDiskLbl) onlyDiskLbl.textContent = t(currentLang, "wangpOnlyOnDisk");
   if (grpLbl) grpLbl.textContent = t(currentLang, "wangpGroupLabel");
   if (syncAllBtn) syncAllBtn.textContent = t(currentLang, "wangpSyncAllBtn");
+  if (pruneBtn) pruneBtn.textContent = t(currentLang, "wangpPruneBtn");
 
   if (!info.configured) {
     badge.className = "badge badge-amber";
@@ -172,7 +177,7 @@ function syncSettingsControls() {
   const keys = [
     "saveHtml", "saveMd", "saveTxt", "saveJson", "saveCivitaiInfo",
     "obsidianFrontmatter", "saveMedia", "includeVideos", "skipExistingMedia", "saveWebuiPreview",
-    "autoSyncWanGP"
+    "autoSyncWanGP", "wangpOnlyExistingOnDisk"
   ];
   for (const k of keys) {
     const el = document.getElementById(`sp-${k}`);
@@ -243,6 +248,66 @@ async function initPickMode(params) {
   document.getElementById("pick-cancel-btn").addEventListener("click", () => window.close());
 }
 
+async function initWangpPickMode(params) {
+  document.getElementById("main-sp-view").style.display = "none";
+  document.getElementById("pick-mode-view").style.display = "block";
+
+  document.getElementById("pick-title").textContent = t(currentLang, "widgetWangpPickTitle");
+  document.getElementById("pick-desc").textContent = t(currentLang, "widgetWangpPickDesc");
+  document.getElementById("pick-select-btn").textContent = t(currentLang, "widgetWangpPickBtn");
+  document.getElementById("pick-authorize-btn").textContent = t(currentLang, "authorizeFolder");
+  document.getElementById("pick-cancel-btn").textContent = t(currentLang, "pickCancel");
+
+  const info = await getStoredWangpDirInfo();
+  const pathBadge = document.getElementById("pick-current-path");
+  const authBtn = document.getElementById("pick-authorize-btn");
+  const statusEl = document.getElementById("pick-status");
+
+  if (info.configured) {
+    pathBadge.textContent = info.displayPath || info.pickedName;
+    if (info.permission !== "readwrite") {
+      authBtn.style.display = "inline-flex";
+    }
+  } else {
+    pathBadge.textContent = "WanGP (E:\\Wan2GP-v1.5)";
+  }
+
+  const targetTabId = params.get("tabId") ? Number(params.get("tabId")) : null;
+  const resumeAction = params.get("resumeAction") || "";
+
+  const finishAuth = async () => {
+    statusEl.textContent = t(currentLang, "pickDone");
+    await chrome.runtime.sendMessage({
+      type: "CIS_NOTIFY_WANGP_UPDATED",
+      tabId: targetTabId,
+      resumeAction
+    });
+    setTimeout(() => window.close(), 300);
+  };
+
+  authBtn.addEventListener("click", async () => {
+    try {
+      const ok = await authorizeStoredWangpDir();
+      if (ok) await finishAuth();
+      else statusEl.textContent = "Permission was not granted.";
+    } catch (err) {
+      statusEl.textContent = err?.message || String(err);
+    }
+  });
+
+  document.getElementById("pick-select-btn").addEventListener("click", async () => {
+    try {
+      await pickWangpDirectory();
+      await finishAuth();
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      statusEl.textContent = err?.message || String(err);
+    }
+  });
+
+  document.getElementById("pick-cancel-btn").addEventListener("click", () => window.close());
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   currentSettings = await getSettings();
   currentLang = resolveLang(currentSettings.language);
@@ -250,6 +315,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   const params = new URLSearchParams(location.search);
   if (params.get("mode") === "pick") {
     await initPickMode(params);
+    return;
+  }
+  if (params.get("mode") === "pick_wangp") {
+    await initWangpPickMode(params);
     return;
   }
 
@@ -288,6 +357,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       await pickWangpDirectory();
       await refreshWangpCard();
+      await chrome.runtime.sendMessage({ type: "CIS_NOTIFY_WANGP_UPDATED" });
       showToast("WanGP connected!");
     } catch (err) {
       if (err?.name !== "AbortError") showToast(err?.message || "Folder pick failed");
@@ -296,8 +366,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("sp-wangp-auth").addEventListener("click", async () => {
     try {
-      await authorizeStoredWangpDir();
+      const ok = await authorizeStoredWangpDir();
       await refreshWangpCard();
+      if (ok) await chrome.runtime.sendMessage({ type: "CIS_NOTIFY_WANGP_UPDATED" });
       showToast("WanGP access granted!");
     } catch (err) {
       showToast(err?.message || "Authorization failed");
@@ -314,11 +385,59 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const res = await syncPayloadsToWangp(allRecords, {
         modelKeyOverride: currentSettings.wangpModelKey || "auto",
-        selectedGroup: currentSettings.wangpDefaultGroup || ""
+        selectedGroup: currentSettings.wangpDefaultGroup || "",
+        onlyExistingOnDisk: currentSettings.wangpOnlyExistingOnDisk !== false,
+        categorizeDiskFiles: true
       });
       if (res?.ok) {
-        statusEl.textContent = t(currentLang, "wangpSyncDone", { count: res.updatedCount });
+        const extras = [];
+        if (res.skippedNotOnDisk > 0) {
+          extras.push(
+            currentLang === "ru"
+              ? `пропущено не на диске: ${res.skippedNotOnDisk}`
+              : `skipped not on disk: ${res.skippedNotOnDisk}`
+          );
+        }
+        if (res.diskCategorized > 0) {
+          extras.push(
+            currentLang === "ru"
+              ? `разобрано новых с диска: ${res.diskCategorized}`
+              : `auto-categorized on disk: ${res.diskCategorized}`
+          );
+        }
+        let msg = t(currentLang, "wangpSyncDone", { count: res.updatedCount });
+        if (extras.length > 0) msg += ` (${extras.join(", ")})`;
+        if (Array.isArray(res.duplicateDownloads) && res.duplicateDownloads.length > 0) {
+          msg += ` ${t(currentLang, "wangpDupesWarn", { files: res.duplicateDownloads.slice(0, 3).join(", ") })}`;
+        }
+        statusEl.textContent = msg;
         showToast(t(currentLang, "wangpSyncDone", { count: res.updatedCount }));
+      } else {
+        statusEl.textContent = t(currentLang, "wangpSyncNeedFolder");
+      }
+    } catch (err) {
+      statusEl.textContent = err?.message || String(err);
+    }
+  });
+
+  document.getElementById("sp-wangp-prune")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("sp-wangp-status");
+    statusEl.textContent = currentLang === "ru" ? "Проверка папки WanGP..." : "Checking WanGP folder...";
+    try {
+      const modelKey = currentSettings.wangpModelKey === "auto" ? "minimax_h3" : currentSettings.wangpModelKey;
+      const res = await pruneWangpOrphans(modelKey);
+      if (res?.ok) {
+        let msg =
+          res.removedEntries > 0 || res.removedImages > 0
+            ? t(currentLang, "wangpPruneDone", { removed: res.removedEntries, images: res.removedImages })
+            : t(currentLang, "wangpPruneNothing");
+        if (Array.isArray(res.duplicateDownloads) && res.duplicateDownloads.length > 0) {
+          msg += ` ${t(currentLang, "wangpDupesWarn", { files: res.duplicateDownloads.slice(0, 3).join(", ") })}`;
+        }
+        statusEl.textContent = msg;
+        showToast(msg);
+      } else if (res?.code === "WANGP_NEEDS_ROOT") {
+        statusEl.textContent = t(currentLang, "wangpPruneNeedRoot");
       } else {
         statusEl.textContent = t(currentLang, "wangpSyncNeedFolder");
       }
@@ -349,13 +468,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         jobId: activeJobId
       });
       if (res?.ok) {
-        statusEl.textContent = t(currentLang, "savingDone", {
+        const wp = res.result?.wangpSync;
+        const wpNote = wp?.ok
+          ? ` • ${t(currentLang, "wangpStatusSynced")}`
+          : wp?.code === "WANGP_NOT_AUTHORIZED" && wp?.configured
+            ? ` • ${t(currentLang, "wangpStatusNeedsPerm")}`
+            : "";
+        statusEl.textContent = `${t(currentLang, "savingDone", {
           files: res.result.filesSaved,
           media: res.result.mediaSaved,
           skipped: res.result.skippedMedia ? ` (+${res.result.skippedMedia})` : "",
           path: res.result.subfolder,
           total: res.result.totalInDb
-        });
+        })}${wpNote}`;
       } else if (res?.cancelled) {
         statusEl.textContent = t(currentLang, "savingCancelled", { done: 0, total: "?" });
       } else if (res?.code !== "PICKER_OPENED") {
@@ -402,7 +527,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const keys = [
     "saveHtml", "saveMd", "saveTxt", "saveJson", "saveCivitaiInfo",
     "obsidianFrontmatter", "saveMedia", "includeVideos", "skipExistingMedia", "saveWebuiPreview",
-    "autoSyncWanGP"
+    "autoSyncWanGP", "wangpOnlyExistingOnDisk"
   ];
   for (const k of keys) {
     document.getElementById(`sp-${k}`)?.addEventListener("change", async (e) => {
@@ -448,6 +573,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.target !== "ui") return;
     if (msg.type === "CIS_FS_HANDLE_UPDATED") refreshFolderCard();
+    if (msg.type === "CIS_WANGP_HANDLE_UPDATED") refreshWangpCard();
     if (msg.type === "CIS_SAVE_PROGRESS" && msg.progress) {
       const p = msg.progress;
       const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 15;

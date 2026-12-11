@@ -17,6 +17,31 @@
     return widget.formatMsg(currentMessages, key, params);
   }
 
+  function formatRuntimeError(err) {
+    const raw = err?.message || String(err || "Unknown error");
+    if (/Extension context invalidated/i.test(raw)) {
+      const translated = msg("contextInvalidated");
+      if (translated && translated !== "contextInvalidated") return translated;
+      return "Расширение было обновлено — обновите эту вкладку Civitai (F5) и попробуйте снова.";
+    }
+    return raw;
+  }
+
+  function formatWangpSuffix(wangpSync) {
+    if (!wangpSync) return "";
+    if (wangpSync.ok) {
+      const grps = wangpSync.syncedDetails?.[0]?.groups;
+      return grps?.length ? ` • ${msg("wangpStatusSynced")} [${grps.join(", ")}]` : ` • ${msg("wangpStatusSynced")}`;
+    }
+    if (wangpSync.code === "WANGP_NOT_AUTHORIZED" && wangpSync.configured) {
+      return ` • ${msg("wangpStatusNeedsPerm")}`;
+    }
+    if (wangpSync.error) {
+      return ` • ${msg("wangpStatusError", { error: wangpSync.error })}`;
+    }
+    return "";
+  }
+
   async function refreshExistingStatus() {
     if (!widgetApi || !location.pathname.startsWith("/models/")) return;
     const seq = ++checkSeq;
@@ -66,10 +91,11 @@
       handleSaveCompletion(res);
       return res;
     } catch (err) {
+      const friendly = formatRuntimeError(err);
       widgetApi.setSavingState(false);
-      widgetApi.setStatus(msg("savingError", { error: err?.message || String(err) }), true);
+      widgetApi.setStatus(msg("savingError", { error: friendly }), true);
       activeJobId = null;
-      return { ok: false, error: err?.message || String(err) };
+      return { ok: false, error: friendly };
     }
   }
 
@@ -92,6 +118,7 @@
 
     const r = res.result || {};
     const skipped = r.skippedMedia ? ` (+${r.skippedMedia} skipped)` : "";
+    const wangpNote = formatWangpSuffix(r.wangpSync);
     widgetApi.setFailedIndices(r.failedIndices || []);
 
     if (Array.isArray(r.errors) && r.errors.length > 0) {
@@ -101,19 +128,19 @@
           files: r.filesSaved,
           media: r.mediaSaved,
           skipped
-        })} ${r.errors.slice(0, 3).join("; ")}`,
+        })} ${r.errors.slice(0, 3).join("; ")}${wangpNote}`,
         true
       );
     } else {
       widgetApi.flashSuccessButton(r.subfolder || "Saved");
       widgetApi.setStatus(
-        msg("savingDone", {
+        `${msg("savingDone", {
           files: r.filesSaved,
           media: r.mediaSaved,
           skipped,
           path: r.subfolder,
           total: r.totalInDb || 1
-        })
+        })}${wangpNote}`
       );
     }
 
@@ -180,7 +207,109 @@
     } catch (err) {
       widgetApi.setSavingState(false);
       activeJobId = null;
-      widgetApi.setStatus(msg("savingError", { error: err?.message || String(err) }), true);
+      widgetApi.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+    }
+  }
+
+  async function executeWangpSyncOne(selectedGroup = "") {
+    if (!location.pathname.startsWith("/models/") || !widgetApi) return;
+    widgetApi.setWangpBusy(true);
+    widgetApi.setStatus(msg("widgetWangpSyncing"));
+    try {
+      const payload = await scraper.extractModelPayload();
+      const res = await chrome.runtime.sendMessage({
+        type: "CIS_WANGP_SYNC_ONE",
+        payload,
+        selectedGroup
+      });
+      if (res?.code === "WANGP_PICKER_OPENED") {
+        widgetApi.setStatus(msg("widgetWangpPickTitle"));
+        return;
+      }
+      if (!res?.ok) {
+        widgetApi.setStatus(msg("savingError", { error: res?.error || msg("wangpSyncNeedFolder") }), true);
+        return;
+      }
+      const det = Array.isArray(res.syncedDetails) && res.syncedDetails[0];
+      if (det) {
+        widgetApi.setStatus(
+          `✅ ${msg("widgetWangpOneDone", {
+            name: det.displayName,
+            groups: (det.groups || []).join(", ") || "All"
+          })}`
+        );
+      } else {
+        widgetApi.setStatus(`✅ ${msg("wangpSyncDone", { count: res.updatedCount || 1 })}`);
+      }
+      refreshExistingStatus();
+    } catch (err) {
+      widgetApi.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+    } finally {
+      widgetApi.setWangpBusy(false);
+    }
+  }
+
+  async function executeWangpSyncAll(selectedGroup = "") {
+    if (!widgetApi) return;
+    widgetApi.setWangpBusy(true);
+    widgetApi.setStatus(msg("widgetWangpSyncing"));
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: "CIS_WANGP_SYNC_ALL",
+        selectedGroup
+      });
+      if (res?.code === "WANGP_PICKER_OPENED") {
+        widgetApi.setStatus(msg("widgetWangpPickTitle"));
+        return;
+      }
+      if (!res?.ok) {
+        widgetApi.setStatus(msg("savingError", { error: res?.error || msg("wangpSyncNeedFolder") }), true);
+        return;
+      }
+      const extras = [];
+      if (res.skippedNotOnDisk > 0) extras.push(`skip:${res.skippedNotOnDisk}`);
+      if (res.diskCategorized > 0) extras.push(`+disk:${res.diskCategorized}`);
+      let text = `✅ ${msg("wangpSyncDone", { count: res.updatedCount || 0 })}`;
+      if (extras.length > 0) text += ` (${extras.join(", ")})`;
+      if (Array.isArray(res.duplicateDownloads) && res.duplicateDownloads.length > 0) {
+        text += ` • ${msg("wangpDupesWarn", { files: res.duplicateDownloads.slice(0, 2).join(", ") })}`;
+      }
+      widgetApi.setStatus(text);
+      refreshExistingStatus();
+    } catch (err) {
+      widgetApi.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+    } finally {
+      widgetApi.setWangpBusy(false);
+    }
+  }
+
+  async function executeWangpPrune() {
+    if (!widgetApi) return;
+    widgetApi.setWangpBusy(true);
+    widgetApi.setStatus(msg("widgetWangpSyncing"));
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "CIS_WANGP_PRUNE" });
+      if (res?.code === "WANGP_PICKER_OPENED") {
+        widgetApi.setStatus(msg("widgetWangpPickTitle"));
+        return;
+      }
+      if (!res?.ok) {
+        widgetApi.setStatus(msg("savingError", { error: res?.error || msg("wangpPruneNeedRoot") }), true);
+        return;
+      }
+      let text =
+        res.removedEntries > 0 || res.removedImages > 0
+          ? `✅ ${msg("wangpPruneDone", { removed: res.removedEntries, images: res.removedImages })}`
+          : `✅ ${msg("wangpPruneNothing")}`;
+      if (Array.isArray(res.duplicateDownloads) && res.duplicateDownloads.length > 0) {
+        text += ` • ${msg("wangpDupesWarn", { files: res.duplicateDownloads.slice(0, 2).join(", ") })}`;
+      }
+      widgetApi.setStatus(text);
+      refreshExistingStatus();
+    } catch (err) {
+      widgetApi.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+    } finally {
+      widgetApi.setWangpBusy(false);
     }
   }
 
@@ -197,31 +326,59 @@
         mountOrUpdateWidget();
       },
       onSettingChange: async (patch) => {
-        const res = await chrome.runtime.sendMessage({ type: "CIS_UPDATE_SETTINGS", patch });
-        if (res?.ok) {
-          currentSettings = res.settings;
-          currentMessages = res.messages || currentMessages;
-          widgetApi?.syncSettings(currentSettings, currentMessages);
-          refreshExistingStatus();
+        try {
+          const res = await chrome.runtime.sendMessage({ type: "CIS_UPDATE_SETTINGS", patch });
+          if (res?.ok) {
+            currentSettings = res.settings;
+            currentMessages = res.messages || currentMessages;
+            widgetApi?.syncSettings(currentSettings, currentMessages);
+            refreshExistingStatus();
+          }
+        } catch (err) {
+          widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
         }
       },
       onSaveClick: () => executeSave(null),
       onRetryFailedClick: (indices) => executeSave(indices),
       onCancelClick: async () => {
         if (activeJobId) {
-          await chrome.runtime.sendMessage({ type: "CIS_CANCEL_SAVE", jobId: activeJobId });
+          try {
+            await chrome.runtime.sendMessage({ type: "CIS_CANCEL_SAVE", jobId: activeJobId });
+          } catch (err) {
+            widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+          }
         }
       },
       onPreviewClick: async () => {
-        widgetApi.setStatus(msg("loadingPreview"));
-        const payload = await scraper.extractModelPayload();
-        const derived = await chrome.runtime.sendMessage({ type: "CIS_PREPARE_PREVIEW", payload });
-        widgetApi.setStatus("");
-        widgetApi.showPreviewDialog(payload, derived);
+        try {
+          widgetApi.setStatus(msg("loadingPreview"));
+          const payload = await scraper.extractModelPayload();
+          const derived = await chrome.runtime.sendMessage({ type: "CIS_PREPARE_PREVIEW", payload });
+          widgetApi.setStatus("");
+          widgetApi.showPreviewDialog(payload, derived);
+        } catch (err) {
+          widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+        }
       },
       onAllVersionsClick: executeAllVersionsSave,
-      onOpenDbClick: () => chrome.runtime.sendMessage({ type: "CIS_OPEN_DATABASE" }),
-      onPickFolderClick: () => chrome.runtime.sendMessage({ type: "CIS_REQUEST_FOLDER_PICK", autoResume: false })
+      onOpenDbClick: () => {
+        chrome.runtime.sendMessage({ type: "CIS_OPEN_DATABASE" }).catch((err) => {
+          widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+        });
+      },
+      onPickFolderClick: () => {
+        chrome.runtime.sendMessage({ type: "CIS_REQUEST_FOLDER_PICK", autoResume: false }).catch((err) => {
+          widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+        });
+      },
+      onWangpSyncOneClick: (group) => executeWangpSyncOne(group),
+      onWangpSyncAllClick: (group) => executeWangpSyncAll(group),
+      onWangpPruneClick: () => executeWangpPrune(),
+      onWangpPickClick: () => {
+        chrome.runtime.sendMessage({ type: "CIS_REQUEST_WANGP_PICK" }).catch((err) => {
+          widgetApi?.setStatus(msg("savingError", { error: formatRuntimeError(err) }), true);
+        });
+      }
     });
   }
 
@@ -348,8 +505,16 @@
       return false;
     }
 
-    if (message.type === "CIS_FS_HANDLE_UPDATED") {
+    if (message.type === "CIS_FS_HANDLE_UPDATED" || message.type === "CIS_WANGP_HANDLE_UPDATED") {
       refreshExistingStatus();
+      return false;
+    }
+
+    if (message.type === "CIS_TRIGGER_WANGP_ACTION") {
+      const grp = currentSettings?.wangpDefaultGroup || "";
+      if (message.action === "sync_one") executeWangpSyncOne(grp);
+      else if (message.action === "sync_all") executeWangpSyncAll(grp);
+      else if (message.action === "prune") executeWangpPrune();
       return false;
     }
   });

@@ -1,4 +1,4 @@
-export const SETTINGS_VERSION = 5;
+export const SETTINGS_VERSION = 6;
 
 export const VALID_SAVE_MODES = new Set(["direct_documents", "downloads_subfolder"]);
 export const VALID_FOLDER_PRESETS = new Set([
@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   rootFolder: "civitred",
   language: "auto",
   autoSyncWanGP: true,
+  wangpOnlyExistingOnDisk: true,
   wangpDefaultGroup: "",
   wangpModelKey: "auto"
 });
@@ -41,7 +42,8 @@ const BOOLEAN_KEYS = [
   "skipExistingMedia",
   "saveWebuiPreview",
   "obsidianFrontmatter",
-  "autoSyncWanGP"
+  "autoSyncWanGP",
+  "wangpOnlyExistingOnDisk"
 ];
 
 /**

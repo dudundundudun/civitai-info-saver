@@ -522,6 +522,9 @@ async function checkExistingModel(query, tabId) {
     hasWeights: false
   };
 
+  let wangpInfo = { configured: false, permission: "none", displayPath: "" };
+  let wangpGroups = null;
+
   if (settings.saveMode === "direct_documents") {
     try {
       await ensureOffscreenDocument();
@@ -529,17 +532,33 @@ async function checkExistingModel(query, tabId) {
         target: "offscreen",
         type: "CIS_OFFSCREEN_CHECK_DIR",
         rootFolder: settings.rootFolder,
-        folderParts
+        folderParts,
+        wangpModelKey: settings.wangpModelKey || "auto"
       });
       if (offRes?.ok) {
         folderInfo = {
           ...(offRes.dirInfo || {}),
           ...(offRes.existing || {})
         };
+        if (offRes.wangpInfo) wangpInfo = offRes.wangpInfo;
+        if (Array.isArray(offRes.wangpGroups)) wangpGroups = offRes.wangpGroups;
       }
     } catch (e) {
       folderInfo = { configured: false, permissionRequired: true, exists: false, totalFiles: 0, infoExts: [], mediaCount: 0 };
     }
+  } else {
+    try {
+      await ensureOffscreenDocument();
+      const wpRes = await chrome.runtime.sendMessage({
+        target: "offscreen",
+        type: "CIS_OFFSCREEN_WANGP_STATUS",
+        wangpModelKey: settings.wangpModelKey || "auto"
+      });
+      if (wpRes?.ok) {
+        if (wpRes.dirInfo) wangpInfo = wpRes.dirInfo;
+        if (Array.isArray(wpRes.groups)) wangpGroups = wpRes.groups;
+      }
+    } catch (e) {}
   }
 
   const isSaved = Boolean(folderInfo.exists || exactMatch || downloadMatches.length > 0);
@@ -552,6 +571,8 @@ async function checkExistingModel(query, tabId) {
     folderParts,
     loraTag: buildLoraTag(query.fileName, query.usageTips),
     folderInfo,
+    wangpInfo,
+    wangpGroups,
     inDbExact: exactMatch || null,
     inDbOtherVersions: otherVersionMatches.map((m) => ({
       versionId: m.versionId,
@@ -566,6 +587,18 @@ async function checkExistingModel(query, tabId) {
 async function openFolderPickerWindow(tabId = null, autoResume = false) {
   const url = chrome.runtime.getURL(
     `sidepanel.html?mode=pick${tabId ? `&tabId=${tabId}` : ""}${autoResume ? "&autoResume=1" : ""}`
+  );
+  await chrome.windows.create({
+    url,
+    type: "popup",
+    width: 460,
+    height: 360
+  });
+}
+
+async function openWangpPickerWindow(tabId = null, resumeAction = "") {
+  const url = chrome.runtime.getURL(
+    `sidepanel.html?mode=pick_wangp${tabId ? `&tabId=${tabId}` : ""}${resumeAction ? `&resumeAction=${encodeURIComponent(resumeAction)}` : ""}`
   );
   await chrome.windows.create({
     url,
@@ -608,6 +641,21 @@ async function runSaveJob({ jobId, payload, settingsOverride, originTabId, onlyM
       }
     } else {
       outcome = await handleSaveViaDownloads({ jobId, payload, settings, originTabId, onlyMediaIndices });
+      if (outcome?.ok && settings.autoSyncWanGP && (!onlyMediaIndices || onlyMediaIndices.length === 0)) {
+        try {
+          await ensureOffscreenDocument();
+          const wangpSync = await chrome.runtime.sendMessage({
+            target: "offscreen",
+            type: "CIS_OFFSCREEN_WANGP_SYNC",
+            payloads: [payload],
+            modelKeyOverride: settings.wangpModelKey || "auto",
+            selectedGroup: settings.wangpDefaultGroup || ""
+          });
+          outcome.result.wangpSync = wangpSync;
+        } catch (err) {
+          outcome.result.wangpSync = { ok: false, error: err?.message || String(err) };
+        }
+      }
     }
 
     if (outcome?.cancelled) {
@@ -768,6 +816,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
+    if (message.type === "CIS_REQUEST_WANGP_PICK") {
+      await openWangpPickerWindow(sender?.tab?.id || message.tabId || null, message.resumeAction || "");
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (message.type === "CIS_NOTIFY_WANGP_UPDATED") {
+      const tabs = await chrome.tabs.query({
+        url: ["https://*.civitai.com/*", "https://civitai.com/*", "https://*.civitai.red/*", "https://civitai.red/*", "https://*.civitai.green/*", "https://civitai.green/*"]
+      });
+      for (const t of tabs) {
+        if (t.id) chrome.tabs.sendMessage(t.id, { type: "CIS_WANGP_HANDLE_UPDATED" }).catch(() => {});
+      }
+      chrome.runtime.sendMessage({ target: "ui", type: "CIS_WANGP_HANDLE_UPDATED" }).catch(() => {});
+      if (message.resumeAction && message.tabId) {
+        chrome.tabs
+          .sendMessage(Number(message.tabId), { type: "CIS_TRIGGER_WANGP_ACTION", action: message.resumeAction })
+          .catch(() => {});
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (message.type === "CIS_WANGP_SYNC_ALL") {
       const settings = await getSettings();
       const records = await getAllRecords();
@@ -777,8 +848,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         type: "CIS_OFFSCREEN_WANGP_SYNC",
         payloads: records,
         modelKeyOverride: settings.wangpModelKey || "auto",
-        selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? ""
+        selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? "",
+        onlyExistingOnDisk: settings.wangpOnlyExistingOnDisk !== false,
+        categorizeDiskFiles: true
       });
+      if (!res?.ok && res?.code === "WANGP_NOT_AUTHORIZED" && sender?.tab?.id) {
+        await openWangpPickerWindow(sender.tab.id, "sync_all");
+        sendResponse({ ok: false, code: "WANGP_PICKER_OPENED" });
+        return;
+      }
       sendResponse(res);
       return;
     }
@@ -793,6 +871,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         modelKeyOverride: settings.wangpModelKey || "auto",
         selectedGroup: message.selectedGroup ?? settings.wangpDefaultGroup ?? ""
       });
+      if (!res?.ok && res?.code === "WANGP_NOT_AUTHORIZED" && sender?.tab?.id) {
+        await openWangpPickerWindow(sender.tab.id, "sync_one");
+        sendResponse({ ok: false, code: "WANGP_PICKER_OPENED" });
+        return;
+      }
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === "CIS_WANGP_PRUNE") {
+      const settings = await getSettings();
+      const modelKey = settings.wangpModelKey && settings.wangpModelKey !== "auto" ? settings.wangpModelKey : "minimax_h3";
+      await ensureOffscreenDocument();
+      const res = await chrome.runtime.sendMessage({
+        target: "offscreen",
+        type: "CIS_OFFSCREEN_WANGP_PRUNE",
+        modelKey
+      });
+      if (!res?.ok && (res?.code === "WANGP_NOT_AUTHORIZED" || res?.code === "WANGP_NEEDS_ROOT") && sender?.tab?.id) {
+        await openWangpPickerWindow(sender.tab.id, "prune");
+        sendResponse({ ok: false, code: "WANGP_PICKER_OPENED" });
+        return;
+      }
       sendResponse(res);
       return;
     }

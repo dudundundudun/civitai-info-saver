@@ -15,6 +15,8 @@ import {
 } from "./src/storage/fsAccess.js";
 import {
   getStoredWangpDirInfo,
+  listWangpGroups,
+  pruneWangpOrphans,
   syncPayloadsToWangp
 } from "./src/storage/wangpSync.js";
 
@@ -330,11 +332,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   (async () => {
     if (message.type === "CIS_OFFSCREEN_CHECK_DIR") {
-      const [dirInfo, existing] = await Promise.all([
+      const wangpModelKey = message.wangpModelKey && message.wangpModelKey !== "auto" ? message.wangpModelKey : "minimax_h3";
+      const [dirInfo, existing, wangpInfo, wangpGroups] = await Promise.all([
         getStoredDirInfo(message.rootFolder),
-        message.folderParts ? inspectExistingFolderFiles(message.rootFolder, message.folderParts) : Promise.resolve(null)
+        message.folderParts ? inspectExistingFolderFiles(message.rootFolder, message.folderParts) : Promise.resolve(null),
+        getStoredWangpDirInfo(),
+        listWangpGroups(wangpModelKey)
       ]);
-      sendResponse({ ok: true, dirInfo, existing });
+      sendResponse({ ok: true, dirInfo, existing, wangpInfo, wangpGroups });
       return;
     }
 
@@ -358,17 +363,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "CIS_OFFSCREEN_WANGP_STATUS") {
-      const dirInfo = await getStoredWangpDirInfo();
-      sendResponse({ ok: true, dirInfo });
+      const wangpModelKey = message.wangpModelKey && message.wangpModelKey !== "auto" ? message.wangpModelKey : "minimax_h3";
+      const [dirInfo, groups] = await Promise.all([
+        getStoredWangpDirInfo(),
+        listWangpGroups(wangpModelKey)
+      ]);
+      sendResponse({ ok: true, dirInfo, groups });
       return;
     }
 
     if (message.type === "CIS_OFFSCREEN_WANGP_SYNC") {
       const syncRes = await syncPayloadsToWangp(message.payloads || [], {
         modelKeyOverride: message.modelKeyOverride || "auto",
-        selectedGroup: message.selectedGroup || ""
+        selectedGroup: message.selectedGroup || "",
+        onlyExistingOnDisk: Boolean(message.onlyExistingOnDisk),
+        categorizeDiskFiles: Boolean(message.categorizeDiskFiles)
       });
       sendResponse(syncRes);
+      return;
+    }
+
+    if (message.type === "CIS_OFFSCREEN_WANGP_PRUNE") {
+      const pruneRes = await pruneWangpOrphans(message.modelKey || "minimax_h3");
+      sendResponse(pruneRes);
       return;
     }
 

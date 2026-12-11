@@ -138,6 +138,10 @@
           <input type="checkbox" id="sp-autoSyncWanGP" />
           <span id="sp-wangp-autosync-label">Auto-sync on Save</span>
         </label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;">
+          <input type="checkbox" id="sp-wangpOnlyExistingOnDisk" />
+          <span id="sp-wangp-onlydisk-label">Only LoRAs present on disk</span>
+        </label>
         <div>
           <label class="field-label" for="sp-wangp-group" id="sp-wangp-group-label">Category (Auto = smart)</label>
           <select id="sp-wangp-group">
@@ -146,6 +150,7 @@
         </div>
         <div class="btn-row" style="margin-top:2px;">
           <button type="button" class="btn btn-success" id="sp-wangp-sync-all">🚀 Sync All DB → WanGP</button>
+          <button type="button" class="btn" id="sp-wangp-prune">🧹 Clean Orphans</button>
         </div>
         <div id="sp-wangp-status" class="muted" role="status" aria-live="polite"></div>
       </div>

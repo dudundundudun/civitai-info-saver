@@ -104,7 +104,8 @@ export function classifyWangpGroups(relPath = "", title = "", infoText = "") {
   const relL = String(relPath || "").toLowerCase();
   const baseL = relL.split("/").pop() || "";
   const titleL = String(title || "").toLowerCase();
-  const text = `${relL} ${titleL}`;
+  // Match keywords against filename + title (not parent folder names like FINGERING+HANDJOB+pussy/)
+  const ownText = `${baseL} ${titleL}`;
   const infoHead = String(infoText || "").slice(0, 350).toLowerCase();
 
   if (
@@ -119,7 +120,7 @@ export function classifyWangpGroups(relPath = "", title = "", infoText = "") {
     if (!groups.includes(g)) groups.push(g);
   };
 
-  if (["jav-voice", "jav moans", "audio only", "voice"].some((k) => text.includes(k))) {
+  if (["jav-voice", "jav moans", "audio only", "voice"].some((k) => ownText.includes(k))) {
     add("Audio & Voice");
   }
   if (
@@ -129,41 +130,35 @@ export function classifyWangpGroups(relPath = "", title = "", infoText = "") {
   ) {
     add("Anime & Styles");
   }
-  if (
-    ["unlocked", "decensore", "allinone", "all-in-one", "aio", "mysticxxx", "dr34ml4y", "extreme-realism", "extreme realism", "naughtytimes", "eros_max", "eros max", "vtx h3 v3", "climax"].some((k) => text.includes(k)) ||
-    (relL.startsWith("nsfw/") && !baseL.includes("anime"))
-  ) {
-    add("Base & Unlock");
-  }
 
   const posSubs = [];
-  if (["cowgirl", "riding_pose", "bbcride"].some((k) => text.includes(k))) posSubs.push("Cowgirl");
-  if (["doggy", "prone", "misdog"].some((k) => text.includes(k))) posSubs.push("Doggy & Prone");
-  if (["mission", "misdog"].some((k) => text.includes(k))) posSubs.push("Missionary");
-  if (["lotus", "standing sex"].some((k) => text.includes(k))) posSubs.push("Other Positions");
+  if (["cowgirl", "riding_pose", "bbcride"].some((k) => ownText.includes(k))) posSubs.push("Cowgirl");
+  if (["doggy", "prone", "misdog"].some((k) => ownText.includes(k))) posSubs.push("Doggy & Prone");
+  if (["mission", "misdog"].some((k) => ownText.includes(k))) posSubs.push("Missionary");
+  if (["lotus", "standing sex", "penetrative sex"].some((k) => ownText.includes(k))) posSubs.push("Other Positions");
   if (posSubs.length > 0) {
     add("Positions");
     for (const s of posSubs) add(s);
   }
 
   if (
-    (relL.startsWith("fellatio/") && !baseL.includes("detailed_penis") && !baseL.includes("mm3_dicks")) ||
-    ["blowjob", "bl0w_j0b", "fellatio", "deepthroat", "ultimatedt", "thr0at", "throat", "softsuck", "oral", "cumshot", "cimlg", "creampie", "cum_in_mouth", "cum_inside", "throbbing_cum", "f4c3spl4sh", "facial", "worship_it"].some((k) => text.includes(k))
+    ["blowjob", "bl0w_j0b", "fellatio", "deepthroat", "face fuck", "facefuck", "ultimatedt", "thr0at", "throat", "softsuck", "oral", "cumshot", "cimlg", "creampie", "cum_in_mouth", "cum_inside", "throbbing_cum", "f4c3spl4sh", "facial", "worship_it", "final thrust", "balls", "sucking", "licking", "testicles"].some((k) => ownText.includes(k))
   ) {
     add("Oral & Cumshots");
   }
-  if (["fingering", "hand_job", "handjob", "kiss", "tongue-roll", "tongue roll", "breastplay", "massage", "beanflk"].some((k) => text.includes(k))) {
+  if (["fingering", "hand_job", "handjob", "hand job", "kiss", "tongue-roll", "tongue roll", "breastplay", "massage", "beanflk"].some((k) => ownText.includes(k))) {
     add("Foreplay & Solo");
   }
   if (
-    (["detailed_penis", "mm3_dicks", "penis", "dick", "hmpussy", "pussy", "vagina", "cameltoe", "titty", "boob", "johny_mamba", "flaccid", "plora"].some((k) => text.includes(k)) && !groups.includes("Oral & Cumshots")) ||
-    ["detailed_penis", "mm3_dicks", "hmpussy"].some((k) => baseL.includes(k))
+    ["detailed_penis", "mm3_dicks", "dick detailer", "penis", "dick", "hmpussy", "pussy", "vagina", "cameltoe", "titty", "boob", "johny_mamba", "flaccid", "plora"].some((k) => ownText.includes(k)) &&
+    !groups.includes("Oral & Cumshots") &&
+    !groups.includes("Foreplay & Solo")
   ) {
     add("Anatomy & Details");
   }
   if (
     relL.startsWith("motion/") ||
-    ["motion", "mvmt", "grind", "slider", "acceleration", "jiggle", "ripple", "bounce", "vbvr", "physics"].some((k) => text.includes(k))
+    ["motion", "movement", "speed", "mvmt", "grind", "slider", "acceleration", "jiggle", "ripple", "bounce", "vbvr", "physics"].some((k) => ownText.includes(k))
   ) {
     add("Motion & Physics");
   }
@@ -171,8 +166,19 @@ export function classifyWangpGroups(relPath = "", title = "", infoText = "") {
     add("Dance & Misc");
   }
 
+  // Classify as Base & Unlock only if not already matched to a specific action/anatomy/position
+  const hasSpecificAction = groups.some((g) => g !== "Anime & Styles");
+  if (
+    !hasSpecificAction &&
+    (["unlocked", "decensore", "allinone", "all-in-one", "aio", "mysticxxx", "dr34ml4y", "extreme-realism", "extreme realism", "naughtytimes", "eros_max", "eros max"].some((k) => ownText.includes(k)) ||
+      (relL.startsWith("nsfw/") && !groups.includes("Anime & Styles")))
+  ) {
+    add("Base & Unlock");
+  }
+
   if (groups.length === 0) {
-    if (["blowjob", "deepthroat", "cumshot", "oral"].some((k) => infoHead.includes(k))) add("Oral & Cumshots");
+    if (relL.startsWith("fellatio/")) add("Oral & Cumshots");
+    else if (["blowjob", "deepthroat", "cumshot", "oral", "cums inside"].some((k) => infoHead.includes(k))) add("Oral & Cumshots");
     else if (["cowgirl", "doggy", "missionary"].some((k) => infoHead.includes(k))) {
       add("Positions");
       add("Other Positions");
@@ -206,6 +212,41 @@ function expandGroupsWithParents(groupList, allGroups) {
     }
   }
   return result;
+}
+
+export function isValidSyncPayload(payload) {
+  if (!payload || typeof payload !== "object") return false;
+  const rawFile = String(payload.fileName || payload.rawStorageFileName || "").split(/[\\/]/).pop().trim();
+  const title = String(payload.title || "").trim();
+  return Boolean(rawFile || title);
+}
+
+export function isDuplicateDownloadFilename(filename, existingBaseSet) {
+  const base = String(filename || "").split("/").pop() || "";
+  const m = base.match(/^(.+?)\s*\(\d+\)(\.[^.]+)$/);
+  if (!m) return false;
+  const canonical = `${m[1].trim()}${m[2]}`.toLowerCase();
+  return existingBaseSet.has(canonical);
+}
+
+export function pruneOrganizerOrphansData(organizerData, diskRelSet) {
+  const data = organizerData && typeof organizerData === "object"
+    ? {
+        groups: Array.isArray(organizerData.groups) ? [...organizerData.groups] : [],
+        loras: organizerData.loras && typeof organizerData.loras === "object" ? { ...organizerData.loras } : {},
+        lora_order: organizerData.lora_order && typeof organizerData.lora_order === "object" ? { ...organizerData.lora_order } : {},
+        last_group: organizerData.last_group || "All"
+      }
+    : { groups: [], loras: {}, lora_order: {}, last_group: "All" };
+
+  const removedKeys = [];
+  for (const key of Object.keys(data.loras)) {
+    if (!diskRelSet.has(key)) {
+      delete data.loras[key];
+      removedKeys.push(key);
+    }
+  }
+  return { data, removedKeys };
 }
 
 /**
@@ -253,7 +294,26 @@ export function mergePayloadIntoOrganizerData(
     targetKey = matchedSubfolderKey || matchedExactKey || fallbackFile;
   }
 
-  const prev = data.loras[targetKey] && typeof data.loras[targetKey] === "object" ? data.loras[targetKey] : {};
+  let prev = data.loras[targetKey] && typeof data.loras[targetKey] === "object" ? data.loras[targetKey] : {};
+  // If LoRA was later moved into a subfolder on disk, migrate any old bare-filename entry cleanly
+  if (targetKey.includes("/")) {
+    const bareKey = Object.keys(data.loras).find(
+      (k) => !k.includes("/") && k.toLowerCase() === baseLower
+    );
+    if (bareKey && bareKey !== targetKey) {
+      const bareEntry = data.loras[bareKey];
+      if (bareEntry && typeof bareEntry === "object") {
+        prev = {
+          ...bareEntry,
+          ...prev,
+          groups: Array.from(new Set([...(bareEntry.groups || []), ...(prev.groups || [])])),
+          preview_images: Array.from(new Set([...(prev.preview_images || []), ...(bareEntry.preview_images || [])])),
+          usage_count: Math.max(Number(bareEntry.usage_count || 0) || 0, Number(prev.usage_count || 0) || 0)
+        };
+      }
+      delete data.loras[bareKey];
+    }
+  }
   const triggerWords = dedupTriggerWords(payload.triggerWords || payload.trainedWords || []);
   const infoText = buildInfoTextFromPayload(payload);
   const url =
@@ -439,15 +499,15 @@ export async function authorizeStoredWangpDir() {
 
 export async function resolveWangpHandles({ create = false } = {}) {
   const config = await loadWangpConfig();
-  if (!config?.pickedHandle) return { dataDir: null, lorasRoot: null, permission: "none" };
+  if (!config?.pickedHandle) return { dataDir: null, lorasRoot: null, permission: "none", configured: false };
   const mode = create ? "readwrite" : "read";
   let perm;
   try {
     perm = await config.pickedHandle.queryPermission({ mode });
   } catch {
-    return { dataDir: null, lorasRoot: null, permission: "none" };
+    return { dataDir: null, lorasRoot: null, permission: "none", configured: true };
   }
-  if (perm !== "granted") return { dataDir: null, lorasRoot: null, permission: perm };
+  if (perm !== "granted") return { dataDir: null, lorasRoot: null, permission: perm, configured: true };
 
   const kind = config.kind || "organizer_data";
   let dataDir = null;
@@ -460,34 +520,52 @@ export async function resolveWangpHandles({ create = false } = {}) {
   } else {
     dataDir = config.pickedHandle;
   }
-  return { dataDir, lorasRoot, kind, permission: "granted" };
+  return { dataDir, lorasRoot, kind, permission: "granted", configured: true };
 }
 
-async function findLoraRelPathOnDisk(lorasRoot, modelKey, targetFilename) {
-  if (!lorasRoot || !targetFilename) return "";
+async function scanModelLorasOnDisk(lorasRoot, modelKey) {
+  const empty = { available: false, allRelPaths: [], relSet: new Set(), byBaseLower: new Map(), duplicateDownloads: [] };
+  if (!lorasRoot) return empty;
   const modelDir = await tryGetDir(lorasRoot, [modelKey], false);
-  if (!modelDir) return "";
-  const targetLower = targetFilename.toLowerCase();
+  if (!modelDir) return empty;
+
+  const allRelPaths = [];
+  const byBaseLower = new Map();
 
   async function walk(dirHandle, prefix = "", depth = 0) {
-    if (depth > 3) return "";
+    if (depth > 3) return;
     for await (const entry of dirHandle.values()) {
       if (entry.kind === "file") {
-        if (LORA_EXT_RE.test(entry.name) && entry.name.toLowerCase() === targetLower) {
-          return prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (LORA_EXT_RE.test(entry.name)) {
+          const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+          allRelPaths.push(rel);
+          const low = entry.name.toLowerCase();
+          // Prefer subfolder match over root if duplicated
+          if (!byBaseLower.has(low) || (rel.includes("/") && !byBaseLower.get(low).includes("/"))) {
+            byBaseLower.set(low, rel);
+          }
         }
       } else if (entry.kind === "directory") {
-        const found = await walk(entry, prefix ? `${prefix}/${entry.name}` : entry.name, depth + 1);
-        if (found) return found;
+        await walk(entry, prefix ? `${prefix}/${entry.name}` : entry.name, depth + 1);
       }
     }
-    return "";
   }
+
   try {
-    return await walk(modelDir);
+    await walk(modelDir);
   } catch {
-    return "";
+    return empty;
   }
+
+  const baseSet = new Set(byBaseLower.keys());
+  const duplicateDownloads = allRelPaths.filter((rel) => isDuplicateDownloadFilename(rel, baseSet));
+  return {
+    available: true,
+    allRelPaths,
+    relSet: new Set(allRelPaths),
+    byBaseLower,
+    duplicateDownloads
+  };
 }
 
 export async function listWangpGroups(modelKey = "minimax_h3") {
@@ -530,9 +608,14 @@ async function savePreviewToWangpImages(dataDir, modelKey, loraKey, payload, arc
       } catch {}
     }
 
-    // 2. Fallback: fetch image or video poster URL
+    // 2. Fallback: fetch image, video poster, or compact DB previewUrl
     if (!blob) {
-      const fetchUrl = firstImg?.displayUrl || firstImg?.downloadUrl || firstVid?.posterUrl || "";
+      const fetchUrl =
+        firstImg?.displayUrl ||
+        firstImg?.downloadUrl ||
+        firstVid?.posterUrl ||
+        payload.previewUrl ||
+        "";
       if (fetchUrl && /^https?:\/\//i.test(fetchUrl)) {
         try {
           const resp = await fetch(fetchUrl, { credentials: "omit" });
@@ -566,25 +649,45 @@ async function savePreviewToWangpImages(dataDir, modelKey, loraKey, payload, arc
 
 export async function syncPayloadsToWangp(
   payloads,
-  { modelKeyOverride = "auto", selectedGroup = "", archiveDir = null } = {}
+  {
+    modelKeyOverride = "auto",
+    selectedGroup = "",
+    archiveDir = null,
+    onlyExistingOnDisk = false,
+    categorizeDiskFiles = false
+  } = {}
 ) {
-  const { dataDir, lorasRoot, permission } = await resolveWangpHandles({ create: true });
+  const { dataDir, lorasRoot, permission, configured } = await resolveWangpHandles({ create: true });
   if (!dataDir) {
-    return { ok: false, code: "WANGP_NOT_AUTHORIZED", permission };
+    return { ok: false, code: "WANGP_NOT_AUTHORIZED", permission, configured };
   }
 
   const list = Array.isArray(payloads) ? payloads : [payloads];
-  // Group payloads by resolved modelKey so each JSON file is read/written only once
+  // Group valid payloads by resolved modelKey so each JSON file is read/written only once
   const byModel = new Map();
+  let skippedInvalid = 0;
   for (const p of list) {
-    if (!p || typeof p !== "object") continue;
+    if (!isValidSyncPayload(p)) {
+      skippedInvalid++;
+      continue;
+    }
     const mk = inferWangpModelKey(p.baseModel, modelKeyOverride);
     if (!byModel.has(mk)) byModel.set(mk, []);
     byModel.get(mk).push(p);
   }
 
+  // If categorizeDiskFiles is requested even when DB has no payloads for the default model, still scan it
+  if (categorizeDiskFiles && byModel.size === 0) {
+    const fallbackKey = modelKeyOverride && modelKeyOverride !== "auto" ? modelKeyOverride : "minimax_h3";
+    byModel.set(fallbackKey, []);
+  }
+
   let updatedCount = 0;
+  let skippedNotOnDisk = 0;
+  let diskCategorized = 0;
   const updatedKeys = [];
+  const syncedDetails = [];
+  const duplicateDownloads = [];
 
   for (const [modelKey, items] of byModel.entries()) {
     const jsonName = `${modelKey}.json`;
@@ -594,12 +697,30 @@ export async function syncPayloadsToWangp(
       currentData = JSON.parse(await (await fh.getFile()).text());
     } catch {}
 
+    const diskScan = await scanModelLorasOnDisk(lorasRoot, modelKey);
+    if (diskScan.duplicateDownloads.length > 0) {
+      duplicateDownloads.push(...diskScan.duplicateDownloads);
+    }
+    const dupeSet = new Set(diskScan.duplicateDownloads);
+    let dirty = false;
+
     for (const payload of items) {
       const rawFile = String(payload.fileName || payload.rawStorageFileName || "").split(/[\\/]/).pop() || "";
-      const diskRel = rawFile ? await findLoraRelPathOnDisk(lorasRoot, modelKey, rawFile) : "";
+      const baseLower = rawFile.toLowerCase();
+      const diskRel = rawFile && diskScan.available ? diskScan.byBaseLower.get(baseLower) || "" : "";
+
+      if (onlyExistingOnDisk && diskScan.available && !diskRel) {
+        skippedNotOnDisk++;
+        continue;
+      }
 
       // Save preview thumbnail only if entry doesn't already have previews
-      const previewCandidateKey = diskRel || rawFile;
+      const existingKeys = Object.keys(currentData?.loras || {});
+      const previewCandidateKey =
+        diskRel ||
+        existingKeys.find((k) => k.includes("/") && k.split("/").pop().toLowerCase() === baseLower) ||
+        existingKeys.find((k) => k.toLowerCase() === baseLower) ||
+        rawFile;
       const existingEntry = currentData?.loras?.[previewCandidateKey];
       let previewName = "";
       if (!existingEntry?.preview_images?.length) {
@@ -612,14 +733,99 @@ export async function syncPayloadsToWangp(
         previewFilename: previewName
       });
       currentData = merged.data;
+      dirty = true;
       updatedCount++;
       updatedKeys.push(`${modelKey}:${merged.targetKey}`);
+      syncedDetails.push({
+        modelKey,
+        targetKey: merged.targetKey,
+        displayName: merged.entry.display_name || merged.targetKey,
+        groups: merged.entry.groups || []
+      });
     }
 
+    // Optionally auto-categorize uncategorized disk LoRAs (e.g. HuggingFace / renamed files)
+    if (categorizeDiskFiles && diskScan.available) {
+      for (const rel of diskScan.allRelPaths) {
+        if (dupeSet.has(rel)) continue;
+        const existing = currentData?.loras?.[rel];
+        if (existing && Array.isArray(existing.groups) && existing.groups.length > 0) continue;
+        const baseName = rel.split("/").pop() || rel;
+        const stem = baseName.replace(/\.[^.]+$/, "");
+        const merged = mergePayloadIntoOrganizerData(
+          currentData,
+          { title: existing?.display_name || "", fileName: baseName },
+          { resolvedRelPath: rel, selectedGroup: "" }
+        );
+        // Keep display_name empty if user had it empty (so organizer shows filename cleanly unless set)
+        if (!existing?.display_name) {
+          merged.data.loras[merged.targetKey].display_name = stem.replace(/[_]+/g, " ").trim();
+        }
+        currentData = merged.data;
+        dirty = true;
+        diskCategorized++;
+      }
+    }
+
+    if (dirty) {
+      const outFh = await dataDir.getFileHandle(jsonName, { create: true });
+      const writable = await outFh.createWritable();
+      try {
+        await writable.write(JSON.stringify(currentData, null, 2));
+        await writable.close();
+      } catch (err) {
+        await writable.abort().catch(() => {});
+        throw err;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    updatedCount,
+    skippedNotOnDisk,
+    skippedInvalid,
+    diskCategorized,
+    duplicateDownloads,
+    updatedKeys,
+    syncedDetails
+  };
+}
+
+/**
+ * Removes orphan entries from <modelKey>.json and unreferenced preview images from data/images/<modelKey>/
+ * for LoRAs whose .safetensors files are no longer present on disk.
+ */
+export async function pruneWangpOrphans(modelKey = "minimax_h3") {
+  const { dataDir, lorasRoot, permission, configured } = await resolveWangpHandles({ create: true });
+  if (!dataDir) {
+    return { ok: false, code: "WANGP_NOT_AUTHORIZED", permission, configured };
+  }
+  if (!lorasRoot) {
+    return { ok: false, code: "WANGP_NEEDS_ROOT" };
+  }
+
+  const diskScan = await scanModelLorasOnDisk(lorasRoot, modelKey);
+  if (!diskScan.available) {
+    return { ok: false, code: "WANGP_NEEDS_ROOT" };
+  }
+
+  const jsonName = `${modelKey}.json`;
+  let currentData;
+  try {
+    const fh = await dataDir.getFileHandle(jsonName, { create: false });
+    currentData = JSON.parse(await (await fh.getFile()).text());
+  } catch {
+    return { ok: true, removedEntries: 0, removedImages: 0, duplicateDownloads: diskScan.duplicateDownloads };
+  }
+
+  const { data: prunedData, removedKeys } = pruneOrganizerOrphansData(currentData, diskScan.relSet);
+
+  if (removedKeys.length > 0) {
     const outFh = await dataDir.getFileHandle(jsonName, { create: true });
     const writable = await outFh.createWritable();
     try {
-      await writable.write(JSON.stringify(currentData, null, 2));
+      await writable.write(JSON.stringify(prunedData, null, 2));
       await writable.close();
     } catch (err) {
       await writable.abort().catch(() => {});
@@ -627,5 +833,35 @@ export async function syncPayloadsToWangp(
     }
   }
 
-  return { ok: true, updatedCount, updatedKeys };
+  // Clean unreferenced preview images in data/images/<modelKey>/
+  let removedImages = 0;
+  const usedImages = new Set();
+  for (const entry of Object.values(prunedData.loras || {})) {
+    for (const img of entry?.preview_images || []) {
+      if (img) usedImages.add(String(img).toLowerCase());
+    }
+  }
+  const imagesDir = await tryGetDir(dataDir, ["images", modelKey], false);
+  if (imagesDir) {
+    const toRemove = [];
+    for await (const entry of imagesDir.values()) {
+      if (entry.kind === "file" && !usedImages.has(entry.name.toLowerCase())) {
+        toRemove.push(entry.name);
+      }
+    }
+    for (const name of toRemove) {
+      try {
+        await imagesDir.removeEntry(name);
+        removedImages++;
+      } catch {}
+    }
+  }
+
+  return {
+    ok: true,
+    removedEntries: removedKeys.length,
+    removedKeys,
+    removedImages,
+    duplicateDownloads: diskScan.duplicateDownloads
+  };
 }

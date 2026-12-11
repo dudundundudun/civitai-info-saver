@@ -122,6 +122,87 @@
     }
     .cis-mini-btn:disabled { opacity: 0.6; cursor: wait; }
     .cis-mini-btn.danger { color: #ff8787; border-color: rgba(255, 135, 135, 0.4); }
+    .cis-mini-btn.wangp-accent {
+      background: rgba(250, 176, 5, 0.14);
+      color: #ffd43b;
+      border-color: rgba(250, 176, 5, 0.42);
+    }
+    .cis-mini-btn.wangp-accent:hover:not(:disabled) {
+      background: rgba(250, 176, 5, 0.24);
+      color: #fff3bf;
+      border-color: #fcc419;
+    }
+    .cis-wangp-box {
+      margin-top: 8px;
+      background: #141517;
+      border: 1px solid #2c2e33;
+      border-left: 3px solid #f59f00;
+      border-radius: 6px;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cis-wangp-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .cis-wangp-left {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .cis-wangp-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffd43b;
+      white-space: nowrap;
+    }
+    .cis-wangp-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    .cis-wangp-pill.ok {
+      background: rgba(18, 184, 134, 0.18);
+      color: #63e6be;
+      border: 1px solid rgba(32, 201, 151, 0.4);
+      cursor: pointer;
+    }
+    .cis-wangp-pill.warn {
+      background: rgba(250, 176, 5, 0.18);
+      color: #ffe066;
+      border: 1px solid rgba(250, 176, 5, 0.45);
+      cursor: pointer;
+    }
+    .cis-wangp-pill.warn:hover { background: rgba(250, 176, 5, 0.3); }
+    .cis-wangp-select {
+      max-width: 168px;
+      background: #1f2128;
+      color: #e9ecef;
+      border: 1px solid #373a40;
+      border-radius: 4px;
+      padding: 2px 5px;
+      font-size: 11px;
+    }
+    .cis-wangp-btns {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+    .cis-wangp-btns .cis-mini-btn {
+      flex: 1;
+      text-align: center;
+      padding: 5px 6px;
+    }
+    .cis-wangp-btns .cis-mini-btn.compact {
+      flex: 0 0 auto;
+    }
     .cis-progress-wrap {
       margin-top: 7px;
       display: none;
@@ -303,7 +384,9 @@
     ["cis-chk-media", "saveMedia"],
     ["cis-chk-videos", "includeVideos"],
     ["cis-chk-skip-existing", "skipExistingMedia"],
-    ["cis-chk-webui-preview", "saveWebuiPreview"]
+    ["cis-chk-webui-preview", "saveWebuiPreview"],
+    ["cis-chk-wangp-auto", "autoSyncWanGP"],
+    ["cis-chk-wangp-onlydisk", "wangpOnlyExistingOnDisk"]
   ];
 
   function createWidgetHost({
@@ -318,7 +401,11 @@
     onPreviewClick,
     onAllVersionsClick,
     onOpenDbClick,
-    onPickFolderClick
+    onPickFolderClick,
+    onWangpSyncOneClick,
+    onWangpSyncAllClick,
+    onWangpPruneClick,
+    onWangpPickClick
   }) {
     const host = document.createElement("div");
     host.id = "cis-shadow-host";
@@ -363,6 +450,23 @@
         <button type="button" class="cis-mini-btn" id="cis-open-db-btn">🔍 ${escapeHtml(formatMsg(messages, "dbBtn"))}</button>
       </div>
 
+      <div class="cis-wangp-box" id="cis-wangp-box">
+        <div class="cis-wangp-top">
+          <div class="cis-wangp-left">
+            <span class="cis-wangp-lbl">🎬 WanGP</span>
+            <button type="button" class="cis-wangp-pill warn" id="cis-wangp-state-btn" title="WanGP folder">${escapeHtml(formatMsg(messages, "widgetWangpAuthBtn"))}</button>
+          </div>
+          <select id="cis-wangp-group" class="cis-wangp-select" aria-label="WanGP category">
+            <option value="">${escapeHtml(formatMsg(messages, "widgetWangpAutoGroup"))}</option>
+          </select>
+        </div>
+        <div class="cis-wangp-btns">
+          <button type="button" class="cis-mini-btn wangp-accent" id="cis-wangp-one-btn">🎬 ${escapeHtml(formatMsg(messages, "widgetWangpOne"))}</button>
+          <button type="button" class="cis-mini-btn" id="cis-wangp-all-btn">${escapeHtml(formatMsg(messages, "widgetWangpAll"))}</button>
+          <button type="button" class="cis-mini-btn compact" id="cis-wangp-prune-btn">${escapeHtml(formatMsg(messages, "widgetWangpPrune"))}</button>
+        </div>
+      </div>
+
       <details class="cis-details" id="cis-settings-details">
         <summary>
           <span>⚙️ ${escapeHtml(formatMsg(messages, "settingsToggle"))}</span>
@@ -391,6 +495,8 @@
           <label class="cis-chk"><input type="checkbox" id="cis-chk-videos" /> <span>${escapeHtml(formatMsg(messages, "fmtVideos"))}</span></label>
           <label class="cis-chk"><input type="checkbox" id="cis-chk-skip-existing" /> <span>${escapeHtml(formatMsg(messages, "fmtSkipExisting"))}</span></label>
           <label class="cis-chk"><input type="checkbox" id="cis-chk-webui-preview" /> <span>${escapeHtml(formatMsg(messages, "fmtWebuiPreview"))}</span></label>
+          <label class="cis-chk"><input type="checkbox" id="cis-chk-wangp-auto" /> <span>${escapeHtml(formatMsg(messages, "fmtAutoSyncWanGP"))}</span></label>
+          <label class="cis-chk"><input type="checkbox" id="cis-chk-wangp-onlydisk" /> <span>${escapeHtml(formatMsg(messages, "fmtWangpOnlyDisk"))}</span></label>
         </div>
 
         <div class="cis-select-row">
@@ -422,6 +528,8 @@
 
     let currentLoraTag = "";
     let failedIndices = [];
+    let idleBtnClass = "cis-main-btn";
+    let idleBtnHtml = `<span>💾 ${escapeHtml(formatMsg(messages, "saveCurrentPage"))}</span>`;
 
     for (const [id, key] of CHECKBOX_BINDINGS) {
       $(id)?.addEventListener("change", (e) => onSettingChange({ [key]: e.target.checked }));
@@ -438,6 +546,11 @@
     $("cis-all-ver-btn").addEventListener("click", onAllVersionsClick);
     $("cis-open-db-btn").addEventListener("click", onOpenDbClick);
     $("cis-pick-dir-btn").addEventListener("click", onPickFolderClick);
+    $("cis-wangp-one-btn").addEventListener("click", () => onWangpSyncOneClick?.($("cis-wangp-group").value || ""));
+    $("cis-wangp-all-btn").addEventListener("click", () => onWangpSyncAllClick?.($("cis-wangp-group").value || ""));
+    $("cis-wangp-prune-btn").addEventListener("click", () => onWangpPruneClick?.());
+    $("cis-wangp-state-btn").addEventListener("click", () => onWangpPickClick?.());
+    $("cis-wangp-group").addEventListener("change", (e) => onSettingChange({ wangpDefaultGroup: e.target.value || "" }));
     $("cis-close-dlg").addEventListener("click", () => $("cis-preview-dialog").close());
     $("cis-preview-dialog").addEventListener("click", (e) => {
       if (e.target === $("cis-preview-dialog")) $("cis-preview-dialog").close();
@@ -507,6 +620,7 @@
 
       const fi = checkData?.folderInfo;
       updateFolderStatus(fi, s);
+      updateWangpState(checkData?.wangpInfo, checkData?.wangpGroups, s);
 
       if (fi && fi.exists) {
         const parts = [];
@@ -515,9 +629,11 @@
         const details = parts.length > 0 ? ` (${parts.join(" + ")})` : "";
         banner.className = "cis-banner visible found";
         banner.textContent = `✅ ${formatMsg(currentMessages, "alreadySavedBanner", { files: fi.totalFiles, path: fi.displayPath, details })}`;
+        idleBtnClass = "cis-main-btn saved";
+        idleBtnHtml = `<span>🔄 ${escapeHtml(formatMsg(currentMessages, "alreadySavedBtn"))}</span>`;
         if (!saveBtn.disabled) {
-          saveBtn.className = "cis-main-btn saved";
-          saveBtn.innerHTML = `<span>🔄 ${escapeHtml(formatMsg(currentMessages, "alreadySavedBtn"))}</span>`;
+          saveBtn.className = idleBtnClass;
+          saveBtn.innerHTML = idleBtnHtml;
         }
         return;
       }
@@ -527,9 +643,11 @@
         const extra = checkData?.downloadFilesCount > 0 ? ` (Downloads: ${checkData.downloadFilesCount})` : "";
         banner.className = "cis-banner visible found";
         banner.textContent = `✅ ${formatMsg(currentMessages, "dbSavedBanner", { path: where, extra })}`;
+        idleBtnClass = "cis-main-btn saved";
+        idleBtnHtml = `<span>🔄 ${escapeHtml(formatMsg(currentMessages, "alreadySavedBtn"))}</span>`;
         if (!saveBtn.disabled) {
-          saveBtn.className = "cis-main-btn saved";
-          saveBtn.innerHTML = `<span>🔄 ${escapeHtml(formatMsg(currentMessages, "alreadySavedBtn"))}</span>`;
+          saveBtn.className = idleBtnClass;
+          saveBtn.innerHTML = idleBtnHtml;
         }
         return;
       }
@@ -546,9 +664,11 @@
         banner.textContent = "";
       }
 
+      idleBtnClass = "cis-main-btn";
+      idleBtnHtml = `<span>💾 ${escapeHtml(formatMsg(currentMessages, "saveCurrentPage"))}</span>`;
       if (!saveBtn.disabled) {
-        saveBtn.className = "cis-main-btn";
-        saveBtn.innerHTML = `<span>💾 ${escapeHtml(formatMsg(currentMessages, "saveCurrentPage"))}</span>`;
+        saveBtn.className = idleBtnClass;
+        saveBtn.innerHTML = idleBtnHtml;
       }
     }
 
@@ -562,6 +682,8 @@
         saveBtn.innerHTML = `<span>⏳ ${escapeHtml(labelText || formatMsg(currentMessages, "savingExtract"))}</span>`;
         progWrap.classList.add("visible");
       } else {
+        saveBtn.className = idleBtnClass;
+        saveBtn.innerHTML = idleBtnHtml;
         progWrap.classList.remove("visible");
         $("cis-progress-fill").style.width = "0%";
         $("cis-progress-text").textContent = "";
@@ -578,6 +700,50 @@
         total: p.total || 0,
         mb
       });
+    }
+
+    function updateWangpState(wangpInfo, wangpGroups, s) {
+      const pill = $("cis-wangp-state-btn");
+      if (pill) {
+        if (!wangpInfo || !wangpInfo.configured) {
+          pill.className = "cis-wangp-pill warn";
+          pill.textContent = formatMsg(currentMessages, "widgetWangpPickShort");
+          pill.title = formatMsg(currentMessages, "wangpNotSet");
+        } else if (wangpInfo.permission === "readwrite") {
+          pill.className = "cis-wangp-pill ok";
+          pill.textContent = "✓";
+          pill.title = formatMsg(currentMessages, "wangpReady", { path: wangpInfo.displayPath || wangpInfo.pickedName || "WanGP" });
+        } else {
+          pill.className = "cis-wangp-pill warn";
+          pill.textContent = formatMsg(currentMessages, "widgetWangpAuthBtn");
+          pill.title = formatMsg(currentMessages, "wangpNeedsPerm", { path: wangpInfo.displayPath || "WanGP" });
+        }
+      }
+
+      const sel = $("cis-wangp-group");
+      if (sel && Array.isArray(wangpGroups) && wangpGroups.length > 0) {
+        const autoLbl = formatMsg(currentMessages, "widgetWangpAutoGroup");
+        sel.innerHTML =
+          `<option value="">${escapeHtml(autoLbl)}</option>` +
+          wangpGroups
+            .map((g) => {
+              const indent = g.level > 0 ? "└─ " : "";
+              return `<option value="${escapeHtml(g.name)}">${indent}${escapeHtml(g.name)}</option>`;
+            })
+            .join("");
+        sel.value = s?.wangpDefaultGroup || "";
+      } else if (sel && s) {
+        sel.value = s.wangpDefaultGroup || "";
+      }
+    }
+
+    function setWangpBusy(isBusy) {
+      const b1 = $("cis-wangp-one-btn");
+      const b2 = $("cis-wangp-all-btn");
+      const b3 = $("cis-wangp-prune-btn");
+      if (b1) b1.disabled = isBusy;
+      if (b2) b2.disabled = isBusy;
+      if (b3) b3.disabled = isBusy;
     }
 
     function setFailedIndices(indices) {
@@ -636,6 +802,8 @@
       host,
       syncSettings,
       updateDuplicateBanner,
+      updateWangpState,
+      setWangpBusy,
       setSavingState,
       updateProgress,
       setFailedIndices,
